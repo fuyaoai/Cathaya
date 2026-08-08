@@ -1,0 +1,39 @@
+[package]
+name = "cathaya"
+version = "0.0.1"
+description = "🌲 Cathaya — 不抢戏的 Markdown 阅读编辑器"
+authors = ["Cathaya Contributors"]
+edition = "2021"
+# 抬到 1.85 是为了拿到 trash 5.2.6（负责把文件挪进废纸篓，不想用停留在旧补丁的版本）。
+# cargo 会为了「维持声明的 rust-version」而静默降级依赖，所以这里必须如实声明，
+# 不能填一个比实际构建工具链更低的数字。
+rust-version = "1.85"
+
+# 关键：让 cargo 知道这是 Tauri 2 应用
+# Tauri 2 desktop 只需要 rlib 即可；staticlib/cdylib 是 mobile 才需要
+# 之前加了 staticlib/cdylib 导致 #[tauri::command] 宏在多次编译中展开冲突
+[lib]
+name = "cathaya_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "8"
+tokio = { version = "1", features = ["sync", "fs", "io-util", "macros", "rt-multi-thread"] }
+chrono = { version = "0.4", features = ["serde"] }
+trash = "5.2.6"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

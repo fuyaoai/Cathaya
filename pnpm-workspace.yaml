@@ -1,0 +1,10 @@
+onlyBuiltDependencies:
+  - esbuild
+  - "@parcel/watcher"
+  - "@swc/core"
+  - "core-js"
+  - "better-sqlite3"
+  - "keytar"
+  - "bcrypt"
+  - "esbuild"
+

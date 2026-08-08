@@ -1,0 +1,369 @@
+// Cathaya 侧边栏状态 + 持久化
+//
+// 持久化数据（在 app data 目录 app.cathaya.editor/）：
+//   - recent.json   最近文件（最多 100 个，置顶项不占额度）
+//   - folders.json  添加到侧边栏的顶层文件夹列表
+//   - ui.json       侧边栏折叠状态 + 两区各自折叠状态 + 分隔线位置
+//
+// 全部走 Rust 端 load_state / save_state，原子写
+
+import { invoke } from "@tauri-apps/api/core";
+
+// ===== 数据结构 =====
+
+export type DirEntry = {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: number | null;
+  extension: string | null;
+};
+
+export type DirListing = {
+  path: string;
+  entries: DirEntry[];
+  error: string | null;
+};
+
+export type RecentFile = {
+  path: string;
+  name: string;
+  openedAt: number; // unix timestamp
+  pinned?: boolean;
+};
+
+// ===== 全局状态 =====
+
+// 布局状态模型（PRD §3.1.3 决策 D3）：
+//   collapsed          = ⌘\ 收掉整个侧边栏，和下面两个正交
+//   recentCollapsed    = 「最近」区自己折叠
+//   foldersCollapsed   = 「文件夹」区自己折叠
+//   splitRatio         = 展开时「最近」区占的高度比例（0~1）
+//
+// 关键：两个区**各自独立**，「两个都折叠」是合法状态，不是 bug。
+// 不做三态互斥——用户明确否掉了那个方案。
+export const sidebar = $state<{
+  collapsed: boolean;
+  recentCollapsed: boolean;
+  foldersCollapsed: boolean;
+  splitRatio: number;
+  folders: string[];
+  expanded: Set<string>;
+  recent: RecentFile[];
+}>({
+  collapsed: false,
+  recentCollapsed: false,
+  foldersCollapsed: false,
+  splitRatio: 0.4,
+  folders: [],
+  expanded: new Set(),
+  recent: [],
+});
+
+const RECENT_MAX = 100;
+
+/** 分隔线能拖到的极限：两边各至少留这么多比例，免得拖成 0 高度 */
+const SPLIT_MIN = 0.15;
+const SPLIT_MAX = 0.85;
+
+// ===== 持久化 =====
+
+type UiState = {
+  collapsed?: boolean;
+  recentCollapsed?: boolean;
+  foldersCollapsed?: boolean;
+  splitRatio?: number;
+};
+
+async function loadPersistedState(): Promise<void> {
+  try {
+    const recent = await invoke<RecentFile[] | null>("load_state", { key: "recent" });
+    if (recent) sidebar.recent = recent;
+  } catch (e) {
+    console.warn("Failed to load recent:", e);
+  }
+  try {
+    const folders = await invoke<string[] | null>("load_state", { key: "folders" });
+    if (folders) sidebar.folders = folders;
+  } catch (e) {
+    console.warn("Failed to load folders:", e);
+  }
+  try {
+    const ui = await invoke<UiState | null>("load_state", { key: "ui" });
+    if (ui) {
+      sidebar.collapsed = ui.collapsed ?? false;
+      sidebar.recentCollapsed = ui.recentCollapsed ?? false;
+      sidebar.foldersCollapsed = ui.foldersCollapsed ?? false;
+      sidebar.splitRatio = clampSplit(ui.splitRatio ?? 0.4);
+    }
+  } catch (e) {
+    console.warn("Failed to load ui state:", e);
+  }
+}
+
+async function persistRecent(): Promise<void> {
+  try {
+    await invoke("save_state", { key: "recent", value: sidebar.recent });
+  } catch (e) {
+    console.warn("Failed to save recent:", e);
+  }
+}
+
+async function persistFolders(): Promise<void> {
+  try {
+    await invoke("save_state", { key: "folders", value: sidebar.folders });
+  } catch (e) {
+    console.warn("Failed to save folders:", e);
+  }
+}
+
+async function persistUi(): Promise<void> {
+  try {
+    await invoke("save_state", {
+      key: "ui",
+      value: {
+        collapsed: sidebar.collapsed,
+        recentCollapsed: sidebar.recentCollapsed,
+        foldersCollapsed: sidebar.foldersCollapsed,
+        splitRatio: sidebar.splitRatio,
+      } satisfies UiState,
+    });
+  } catch (e) {
+    console.warn("Failed to save ui state:", e);
+  }
+}
+
+// ===== 最近文件 =====
+
+/**
+ * 加入最近列表。
+ *
+ * 截断规则：只对**未置顶**的项做 100 条上限，置顶项永不被挤掉（PRD §3.1.3 区域 1）。
+ * 所以不能简单 slice 整个数组 —— 那会把置顶项一起切掉。
+ */
+export function addToRecent(path: string): void {
+  const name = path.split("/").pop() || path;
+  const existing = sidebar.recent.find((r) => r.path === path);
+  const rest = sidebar.recent.filter((r) => r.path !== path);
+
+  const head: RecentFile = {
+    path,
+    name,
+    openedAt: Date.now(),
+    ...(existing?.pinned ? { pinned: true } : {}),
+  };
+
+  sidebar.recent = capRecent([head, ...rest]);
+  persistRecent();
+}
+
+function capRecent(list: RecentFile[]): RecentFile[] {
+  let unpinnedSeen = 0;
+  return list.filter((r) => {
+    if (r.pinned) return true;
+    unpinnedSeen += 1;
+    return unpinnedSeen <= RECENT_MAX;
+  });
+}
+
+export function removeFromRecent(path: string): void {
+  sidebar.recent = sidebar.recent.filter((r) => r.path !== path);
+  persistRecent();
+}
+
+/** 清空只清未置顶的——置顶是用户明确表达过「这个别动」 */
+export function clearRecent(): void {
+  sidebar.recent = sidebar.recent.filter((r) => r.pinned);
+  persistRecent();
+}
+
+export function togglePinned(path: string): void {
+  const next = sidebar.recent.map((r) =>
+    r.path === path ? { ...r, pinned: !r.pinned } : r,
+  );
+  // 置顶项排前面，各自内部保持原来的时间序
+  next.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  sidebar.recent = capRecent(next);
+  persistRecent();
+}
+
+/** 文件被移动/重命名后，最近列表里的旧路径要跟着走，否则变成死链 */
+export function updateRecentPath(from: string, to: string): void {
+  let hit = false;
+  sidebar.recent = sidebar.recent.map((r) => {
+    if (r.path !== from) return r;
+    hit = true;
+    return { ...r, path: to, name: to.split("/").pop() || to };
+  });
+  if (hit) persistRecent();
+}
+
+// ===== 文件夹 =====
+
+export function addFolder(path: string): void {
+  if (!sidebar.folders.includes(path)) {
+    sidebar.folders = [...sidebar.folders, path];
+    persistFolders();
+  }
+  // 默认展开
+  if (!sidebar.expanded.has(path)) toggleExpanded(path);
+}
+
+export function removeFolder(path: string): void {
+  sidebar.folders = sidebar.folders.filter((f) => f !== path);
+  persistFolders();
+}
+
+export function toggleExpanded(path: string): void {
+  const next = new Set(sidebar.expanded);
+  if (next.has(path)) {
+    next.delete(path);
+  } else {
+    next.add(path);
+  }
+  sidebar.expanded = next;
+}
+
+/** 折叠某个路径下的所有子项（右键「折叠全部子项」） */
+export function collapseSubtree(path: string): void {
+  const prefix = path.endsWith("/") ? path : path + "/";
+  const next = new Set<string>();
+  for (const p of sidebar.expanded) {
+    if (p !== path && !p.startsWith(prefix)) next.add(p);
+  }
+  sidebar.expanded = next;
+}
+
+// ===== 折叠 / 分隔线 =====
+
+export function toggleSidebar(): void {
+  sidebar.collapsed = !sidebar.collapsed;
+  persistUi();
+}
+
+export function toggleRecentSection(): void {
+  sidebar.recentCollapsed = !sidebar.recentCollapsed;
+  persistUi();
+}
+
+export function toggleFoldersSection(): void {
+  sidebar.foldersCollapsed = !sidebar.foldersCollapsed;
+  persistUi();
+}
+
+function clampSplit(v: number): number {
+  if (!Number.isFinite(v)) return 0.4;
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, v));
+}
+
+/** 拖动过程中调用：只改内存，不落盘（不然一次拖拽写几十个文件） */
+export function setSplitRatio(v: number): void {
+  sidebar.splitRatio = clampSplit(v);
+}
+
+/** 松手时调用一次，落盘 */
+export function commitSplitRatio(): void {
+  persistUi();
+}
+
+// ===== 文件夹树读取（带缓存） =====
+
+const dirCache = new Map<string, { listing: DirListing; at: number }>();
+const CACHE_TTL = 5000; // 5s
+
+export async function listDir(path: string, force = false): Promise<DirListing> {
+  const cached = dirCache.get(path);
+  if (!force && cached && Date.now() - cached.at < CACHE_TTL) {
+    return cached.listing;
+  }
+  const listing = await invoke<DirListing>("list_dir", { path });
+  dirCache.set(path, { listing, at: Date.now() });
+  return listing;
+}
+
+export function invalidateDirCache(path?: string): void {
+  if (path) {
+    dirCache.delete(path);
+  } else {
+    dirCache.clear();
+  }
+}
+
+/** 单调递增的版本号。改了文件系统就 ++，树靠它知道该重读了 */
+export const fsVersion = $state({ n: 0 });
+
+/** 让某个目录（以及它的父目录）的缓存失效并触发重渲染 */
+export function markDirty(...paths: string[]): void {
+  for (const p of paths) {
+    if (!p) continue;
+    invalidateDirCache(p);
+    const parent = parentOf(p);
+    if (parent) invalidateDirCache(parent);
+  }
+  fsVersion.n += 1;
+}
+
+export function parentOf(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i > 0 ? path.substring(0, i) : "";
+}
+
+export function baseName(path: string): string {
+  return path.split("/").pop() || path;
+}
+
+// ===== 文件系统操作 =====
+
+export async function createNewDir(parentPath: string, name: string): Promise<string> {
+  const newPath = `${parentPath}/${name}`;
+  await invoke("create_dir", { path: newPath });
+  markDirty(parentPath);
+  return newPath;
+}
+
+export async function createNewFile(parentPath: string, name: string): Promise<string> {
+  const withExt = /\.[a-z0-9]+$/i.test(name) ? name : `${name}.md`;
+  const newPath = `${parentPath}/${withExt}`;
+  await invoke("create_file", { path: newPath });
+  markDirty(parentPath);
+  return newPath;
+}
+
+/** 默认删除：进废纸篓，可撤销，所以调用方不需要弹确认 */
+export async function trashPath(path: string): Promise<void> {
+  await invoke("trash_path", { path });
+  removeFromRecent(path);
+  markDirty(path);
+}
+
+/** 永久删除：调用方**必须**先确认 */
+export async function deletePathPermanently(path: string): Promise<void> {
+  await invoke("delete_path", { path });
+  removeFromRecent(path);
+  markDirty(path);
+}
+
+/** 创建副本，返回新路径 */
+export async function copyFile(path: string): Promise<string> {
+  const newPath = await invoke<string>("copy_file", { path });
+  markDirty(path);
+  return newPath;
+}
+
+/** 移动 / 重命名。会顺手把最近列表里的路径修好 */
+export async function renamePath(from: string, to: string): Promise<void> {
+  await invoke("rename_path", { from, to });
+  updateRecentPath(from, to);
+  markDirty(from, to);
+}
+
+export async function revealInFinder(path: string): Promise<void> {
+  await invoke("reveal_in_finder", { path });
+}
+
+// ===== 初始化 =====
+
+export async function initSidebar(): Promise<void> {
+  await loadPersistedState();
+}

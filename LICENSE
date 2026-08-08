@@ -1,0 +1,35 @@
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   Copyright 2026 Cathaya Contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+---
+
+## Cathaya 商业化说明
+
+Cathaya 采用 Open Core 模式：
+- 基础框架（本仓库）以 Apache License 2.0 开源
+- 未来增值功能（AI 助手、云同步、实时协作等）将以专有许可证提供
+- 详见 PRD 附录 B · 许可证与商业化策略
+
+## 第三方依赖
+
+本项目使用以下主要开源依赖（全部 MIT / Apache-2.0）：
+- Tauri 2 (MIT / Apache-2.0)
+- Svelte 5 (MIT)
+- Tiptap / ProseMirror (MIT)
+- ripgrep (MIT)
+- SQLite (Public Domain)

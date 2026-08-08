@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+.svelte-kit/
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/
+# 注意：src-tauri/Cargo.lock 必须提交，不要加进来。
+# Cathaya 是**应用程序**不是库——Cargo.lock 是唯一记录「实际用了哪些依赖版本」的地方。
+# 忽略它就等于放弃可复现构建：换台机器或进 CI，cargo 会重新解析依赖给出另一组版本。
+# 具体到本项目：我们把 MSRV 抬到 1.85 就是为了锁住 trash 5.2.6（负责删文件），
+# 那个锁定的结果只存在于 Cargo.lock 里，不提交就等于白抬。
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude Code 的本机配置（每台机器的授权范围不同，不该进版本库）
+.claude/settings.local.json
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Env
+.env
+.env.local
+.env.*.local

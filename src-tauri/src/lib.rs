@@ -1,0 +1,645 @@
+// Cathaya Tauri 2 后端（P2 · 文件系统 + 持久化）
+//
+// P2 新增 commands：
+//   - list_dir(path)              → 读文件夹内容（含 .md / 子文件夹）
+//   - create_dir(path)            → 创建文件夹
+//   - create_file(path)           → 创建空文件（不覆盖）
+//   - trash_path(path)            → 挪进系统废纸篓（默认删除语义，可撤销）
+//   - delete_path(path)           → 永久删除文件 / 空文件夹（需前端二次确认）
+//   - copy_file(path)             → 创建副本，返回新路径
+//   - rename_path(from, to)       → 移动/重命名（拒绝覆盖已有目标）
+//   - reveal_in_finder(path)      → 在访达/Finder 显示
+//   - load_state(key)             → 读持久化 JSON
+//   - save_state(key, value)      → 写持久化 JSON
+//   - show_in_finder(path)        → 同 reveal_in_finder，命令名更清楚
+//   - 文件夹树数据结构
+//
+// 架构决策：所有 #[tauri::command] 都放 main.rs（Rust 1.96 + Tauri 2.11 限制）
+// lib.rs 放数据结构 + 工具函数
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use notify::{EventKind, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+// ===== 数据结构 =====
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FilePayload {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FileChangeEvent {
+    pub path: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<i64>, // unix timestamp seconds
+    pub extension: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DirListing {
+    pub path: String,
+    pub entries: Vec<DirEntry>,
+    pub error: Option<String>,
+}
+
+pub struct WatcherStateInner {
+    pub current: Mutex<Option<(PathBuf, notify::RecommendedWatcher)>>,
+}
+
+impl Default for WatcherStateInner {
+    fn default() -> Self {
+        Self {
+            current: Mutex::new(None),
+        }
+    }
+}
+
+pub type WatcherState = WatcherStateInner;
+
+// 「等着被打开的文件」队列。
+//
+// 为什么需要队列：macOS 双击 .md 时，系统把文件给到 app 的时机可能**早于**
+// webview 加载完 JS。这时候直接 emit 事件，前端还没挂监听，事件就丢了，
+// 表现是「双击了却只弹出空白窗口」。所以后端先把路径攒在这里，前端启动后
+// 主动 take 一次；之后再来的文件走 emit 事件通知前端来 take。
+#[derive(Default)]
+pub struct PendingFilesInner {
+    pub paths: Mutex<Vec<String>>,
+}
+
+pub type PendingFiles = PendingFilesInner;
+
+/// 只接受我们能处理的文本文件，避免 Finder 里误拖个 .zip 进来
+pub fn is_supported_file(path: &str) -> bool {
+    matches!(
+        Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some("md" | "markdown" | "mdx" | "txt" | "text")
+    )
+}
+
+/// 把路径塞进待打开队列，返回是否真的加了新东西（用来决定要不要 emit）
+pub fn queue_pending_files(state: &PendingFiles, incoming: Vec<String>) -> bool {
+    let mut guard = state.paths.lock().unwrap();
+    let mut added = false;
+    for p in incoming {
+        if !is_supported_file(&p) {
+            continue;
+        }
+        if !Path::new(&p).is_file() {
+            continue;
+        }
+        if !guard.contains(&p) {
+            guard.push(p);
+            added = true;
+        }
+    }
+    added
+}
+
+// ===== 工具函数（不带宏） =====
+
+pub fn read_md_file(path: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {}", path, e))
+}
+
+pub fn write_md_file(path: &str, content: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    let tmp_path = p.with_extension("md.tmp");
+
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent dir: {}", e))?;
+    }
+
+    fs::write(&tmp_path, content)
+        .map_err(|e| format!("Failed to write tmp {}: {}", tmp_path.display(), e))?;
+
+    fs::rename(&tmp_path, p).map_err(|e| format!("Failed to rename tmp to {}: {}", path, e))?;
+
+    Ok(())
+}
+
+pub fn create_watcher<F>(
+    path: PathBuf,
+    on_change: F,
+) -> Result<notify::RecommendedWatcher, String>
+where
+    F: Fn(FileChangeEvent) + Send + 'static,
+{
+    let path_clone = path.clone();
+    // FSEvents 报回来的路径是**规范化过**的：监听 /var/... 会收到 /private/var/...
+    // （/var 是指向 /private/var 的符号链接）。只跟原始路径比是相等不了的，
+    // 结果所有事件被静默丢掉 → 外部修改永远检测不到，而且不报错，纯静默失效。
+    // 用户导入一个含符号链接的文件夹就会踩到（PRD §3.1.3-A ⑤）。
+    // 所以两个拼法都认。canonicalize 可能失败（文件已被删），失败就退回原路径。
+    let canonical = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(event) = res {
+            let kind_str = match event.kind {
+                EventKind::Modify(_) => "modified",
+                EventKind::Create(_) => "created",
+                EventKind::Remove(_) => "deleted",
+                _ => return,
+            };
+
+            for p in &event.paths {
+                if p.extension().and_then(|s| s.to_str()) == Some("tmp") {
+                    return;
+                }
+                if p == &path_clone || p == &canonical {
+                    on_change(FileChangeEvent {
+                        // 往上报**前端认识的那个拼法**，不是规范化后的。
+                        // 前端拿它和 currentFile.path 比，报规范化路径会对不上。
+                        path: path_clone.to_string_lossy().to_string(),
+                        kind: kind_str.to_string(),
+                    });
+                }
+            }
+        }
+    })
+    .map_err(|e| format!("Failed to create watcher: {}", e))?;
+
+    watcher
+        .watch(&path, RecursiveMode::NonRecursive)
+        .map_err(|e| format!("Failed to watch {}: {}", path.display(), e))?;
+
+    std::thread::sleep(Duration::from_millis(50));
+    Ok(watcher)
+}
+
+pub fn list_dir_inner(path: &str) -> DirListing {
+    let p = Path::new(path);
+    let mut entries = Vec::new();
+
+    let read_dir_result = fs::read_dir(p);
+    match read_dir_result {
+        Ok(dir) => {
+            for entry in dir.flatten() {
+                let metadata = entry.metadata().ok();
+                let name = entry.file_name().to_string_lossy().to_string();
+                // 跳过隐藏文件
+                if name.starts_with('.') {
+                    continue;
+                }
+                let entry_path = entry.path();
+                let entry_path_str = entry_path.to_string_lossy().to_string();
+                let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                let modified = metadata
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64);
+                let extension = if !is_dir {
+                    entry_path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_lowercase())
+                } else {
+                    None
+                };
+
+                entries.push(DirEntry {
+                    name,
+                    path: entry_path_str,
+                    is_dir,
+                    size,
+                    modified,
+                    extension,
+                });
+            }
+            // 排序：文件夹在前，文件在后，各自按名称
+            entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            });
+            DirListing {
+                path: path.to_string(),
+                entries,
+                error: None,
+            }
+        }
+        Err(e) => DirListing {
+            path: path.to_string(),
+            entries: vec![],
+            error: Some(format!("Failed to read dir: {}", e)),
+        },
+    }
+}
+
+pub fn delete_path_inner(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    let metadata = fs::metadata(p).map_err(|e| format!("Failed to stat: {}", e))?;
+    if metadata.is_dir() {
+        // 只删空文件夹，递归删除留给前端确认流程
+        fs::remove_dir(p).map_err(|e| format!("Failed to remove dir: {}", e))?;
+    } else {
+        fs::remove_file(p).map_err(|e| format!("Failed to remove file: {}", e))?;
+    }
+    Ok(())
+}
+
+/// 挪进系统废纸篓（PRD D1 的默认删除语义）。
+///
+/// 为什么不用 fs::remove_file：那是不可逆的。挪进废纸篓后用户能在访达里
+/// 「放回原处」，所以前端**不需要**弹二次确认——弹了反而是噪音。
+/// 只有 `delete_path_inner`（永久删除）才配确认框。
+pub fn trash_path_inner(path: &str) -> Result<(), String> {
+    // 先确认存在，否则 trash 的报错很难懂
+    if !Path::new(path).exists() {
+        return Err(format!("路径不存在：{}", path));
+    }
+    trash::delete(path).map_err(|e| format!("移到废纸篓失败：{}", e))
+}
+
+/// 找一个还没被占用的名字：`笔记.md` → `笔记 副本.md` → `笔记 副本 2.md` → …
+///
+/// 抄的是访达的行为。注意用 file_stem/extension 拆开，不能直接在整个文件名
+/// 后面接后缀，否则会得到 `笔记.md 副本` 这种扩展名丢失的结果。
+pub fn unique_copy_path(src: &Path) -> Result<PathBuf, String> {
+    let parent = src
+        .parent()
+        .ok_or_else(|| "路径没有父目录".to_string())?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "文件名无法解析".to_string())?;
+    let ext = src.extension().and_then(|s| s.to_str());
+
+    for n in 1..=9999 {
+        let base = if n == 1 {
+            format!("{} 副本", stem)
+        } else {
+            format!("{} 副本 {}", stem, n)
+        };
+        let candidate = match ext {
+            Some(e) => parent.join(format!("{}.{}", base, e)),
+            None => parent.join(base),
+        };
+        if !candidate.exists() {
+            return Ok(candidate);
+        }
+    }
+    Err("副本太多了，找不到可用的名字".to_string())
+}
+
+/// 创建副本，返回新路径。目前只支持文件，文件夹副本留到以后。
+pub fn copy_file_inner(path: &str) -> Result<String, String> {
+    let src = Path::new(path);
+    if src.is_dir() {
+        return Err("暂不支持给文件夹创建副本".to_string());
+    }
+    if !src.is_file() {
+        return Err(format!("文件不存在：{}", path));
+    }
+    let dst = unique_copy_path(src)?;
+    fs::copy(src, &dst).map_err(|e| format!("创建副本失败：{}", e))?;
+    Ok(dst.to_string_lossy().to_string())
+}
+
+pub fn create_dir_inner(path: &str) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|e| format!("Failed to create dir: {}", e))
+}
+
+/// 创建空文件。已存在则报错，不覆盖。
+pub fn create_file_inner(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    if p.exists() {
+        return Err(format!("已存在同名文件：{}", p.display()));
+    }
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败：{}", e))?;
+    }
+    fs::write(p, "").map_err(|e| format!("创建文件失败：{}", e))
+}
+
+/// 移动 / 重命名。
+///
+/// `fs::rename` 会**静默覆盖**已存在的目标，那对用户是丢数据。所以这里先挡住。
+/// 唯一例外是「只改了大小写」（macOS 默认文件系统不区分大小写，`a.md` → `A.md`
+/// 时 to 看起来"已存在"，其实就是它自己），那种情况要放行。
+pub fn rename_path_inner(from: &str, to: &str) -> Result<(), String> {
+    let from_p = Path::new(from);
+    let to_p = Path::new(to);
+
+    if !from_p.exists() {
+        return Err(format!("源路径不存在：{}", from));
+    }
+
+    if to_p.exists() {
+        let same_file = fs::canonicalize(from_p)
+            .ok()
+            .zip(fs::canonicalize(to_p).ok())
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+        if !same_file {
+            return Err(format!(
+                "目标已存在：{}",
+                to_p.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+    }
+
+    fs::rename(from_p, to_p).map_err(|e| format!("重命名失败：{}", e))
+}
+
+pub fn reveal_in_finder_inner(path: &str) -> Result<(), String> {
+    // macOS: open -R <path> 在访达里显示
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Failed to reveal in Finder: {}", e))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("Reveal in Finder is only supported on macOS".to_string())
+    }
+}
+
+/// 打开系统废纸篓。
+///
+/// 为什么单独一个命令而不复用 reveal_in_finder：那个用的是 `open -R`，
+/// 对目录来说是「在父目录里选中它」，用户看到的是主文件夹里高亮的废纸篓图标，
+/// 还得再双击一次。这里直接 `open` 目录本身，一步到位看到里面的东西。
+pub fn open_trash_inner() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "读不到 HOME".to_string())?;
+        std::process::Command::new("open")
+            .arg(format!("{}/.Trash", home))
+            .spawn()
+            .map_err(|e| format!("打开废纸篓失败：{}", e))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("目前只支持 macOS".to_string())
+    }
+}
+
+pub fn state_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data dir: {}", e))?;
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create app data dir: {}", e))?;
+    Ok(dir)
+}
+
+pub fn state_file(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
+    let dir = state_dir(app)?;
+    // 防止路径穿越
+    let safe_key = key
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect::<String>();
+    Ok(dir.join(format!("{}.json", safe_key)))
+}
+
+pub fn load_state_inner(app: &AppHandle, key: &str) -> Result<serde_json::Value, String> {
+    let path = state_file(app, key)?;
+    if !path.exists() {
+        return Ok(serde_json::Value::Null);
+    }
+    let content =
+        fs::read_to_string(&path).map_err(|e| format!("Failed to read state: {}", e))?;
+    serde_json::from_str(&content).map_err(|e| format!("Failed to parse state: {}", e))
+}
+
+pub fn save_state_inner(
+    app: &AppHandle,
+    key: &str,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    let path = state_file(app, key)?;
+    let content = serde_json::to_string_pretty(&value)
+        .map_err(|e| format!("Failed to serialize state: {}", e))?;
+    // 原子写
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, content).map_err(|e| format!("Failed to write state: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Failed to rename state: {}", e))?;
+    Ok(())
+}
+
+// ===== 测试 =====
+//
+// 这些测试只覆盖不需要 AppHandle 的纯文件系统逻辑。
+// 重点是「危险行为有没有被挡住」：重命名会不会静默覆盖、副本会不会丢扩展名、
+// 废纸篓是不是真的把文件挪走了。
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 每个测试自己一个临时目录，用完删掉
+    struct TmpDir(PathBuf);
+
+    impl TmpDir {
+        fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "cathaya-test-{}-{}",
+                tag,
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&p).unwrap();
+            TmpDir(p)
+        }
+        fn join(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+        fn s(&self, name: &str) -> String {
+            self.join(name).to_string_lossy().to_string()
+        }
+    }
+
+    impl Drop for TmpDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn create_file_refuses_to_overwrite() {
+        let d = TmpDir::new("create");
+        let p = d.s("笔记.md");
+        create_file_inner(&p).unwrap();
+        assert!(Path::new(&p).is_file());
+        // 第二次必须失败，不能把已有内容清空
+        fs::write(&p, "重要内容").unwrap();
+        assert!(create_file_inner(&p).is_err());
+        assert_eq!(fs::read_to_string(&p).unwrap(), "重要内容");
+    }
+
+    #[test]
+    fn copy_keeps_extension_and_increments() {
+        let d = TmpDir::new("copy");
+        let src = d.s("读书笔记.md");
+        fs::write(&src, "hello").unwrap();
+
+        let c1 = copy_file_inner(&src).unwrap();
+        assert!(c1.ends_with("读书笔记 副本.md"), "第一份副本命名不对：{}", c1);
+        assert_eq!(fs::read_to_string(&c1).unwrap(), "hello");
+
+        let c2 = copy_file_inner(&src).unwrap();
+        assert!(c2.ends_with("读书笔记 副本 2.md"), "第二份副本命名不对：{}", c2);
+
+        // 给副本再做副本，也不能撞名
+        let c3 = copy_file_inner(&c1).unwrap();
+        assert!(c3.ends_with("读书笔记 副本 副本.md"), "副本的副本命名不对：{}", c3);
+    }
+
+    #[test]
+    fn copy_rejects_directory() {
+        let d = TmpDir::new("copydir");
+        let sub = d.s("子目录");
+        fs::create_dir(&sub).unwrap();
+        assert!(copy_file_inner(&sub).is_err());
+    }
+
+    #[test]
+    fn rename_refuses_to_clobber_existing() {
+        let d = TmpDir::new("rename");
+        let a = d.s("a.md");
+        let b = d.s("b.md");
+        fs::write(&a, "AAA").unwrap();
+        fs::write(&b, "BBB").unwrap();
+
+        // 这是关键：fs::rename 本身会静默覆盖 b，我们必须挡住
+        let err = rename_path_inner(&a, &b).unwrap_err();
+        assert!(err.contains("已存在"), "报错信息不对：{}", err);
+        assert_eq!(fs::read_to_string(&b).unwrap(), "BBB", "b.md 被覆盖了！");
+        assert!(Path::new(&a).exists(), "a.md 不该消失");
+    }
+
+    #[test]
+    fn rename_allows_case_only_change() {
+        let d = TmpDir::new("case");
+        let lower = d.s("readme.md");
+        let upper = d.s("README.md");
+        fs::write(&lower, "x").unwrap();
+        // macOS 默认文件系统不区分大小写，upper 会「看起来已存在」，
+        // 但它就是 lower 本身，必须放行
+        rename_path_inner(&lower, &upper).unwrap();
+        assert_eq!(fs::read_to_string(&upper).unwrap(), "x");
+    }
+
+    #[test]
+    fn rename_rejects_missing_source() {
+        let d = TmpDir::new("missing");
+        assert!(rename_path_inner(&d.s("不存在.md"), &d.s("x.md")).is_err());
+    }
+
+    #[test]
+    fn trash_removes_from_original_location() {
+        let d = TmpDir::new("trash");
+        let p = d.s("待删.md");
+        fs::write(&p, "bye").unwrap();
+        assert!(Path::new(&p).exists());
+
+        trash_path_inner(&p).unwrap();
+        // 原位置必须没了（东西在废纸篓里，这里不验证废纸篓内容——
+        // trash crate 在 macOS 上不提供列举/恢复 API）
+        assert!(!Path::new(&p).exists(), "文件还在原处，没进废纸篓");
+    }
+
+    #[test]
+    fn trash_reports_missing_path() {
+        let d = TmpDir::new("trashmissing");
+        let err = trash_path_inner(&d.s("没有这个文件.md")).unwrap_err();
+        assert!(err.contains("不存在"), "报错信息不对：{}", err);
+    }
+
+    #[test]
+    fn is_supported_file_filters_junk() {
+        assert!(is_supported_file("/x/a.md"));
+        assert!(is_supported_file("/x/a.MARKDOWN"));
+        assert!(is_supported_file("/x/a.txt"));
+        assert!(!is_supported_file("/x/a.zip"));
+        assert!(!is_supported_file("/x/无扩展名"));
+    }
+
+    #[test]
+    fn list_dir_sorts_dirs_first_and_hides_dotfiles() {
+        let d = TmpDir::new("list");
+        fs::write(d.join("b.md"), "").unwrap();
+        fs::write(d.join("a.md"), "").unwrap();
+        fs::create_dir(d.join("zzz")).unwrap();
+        fs::write(d.join(".隐藏"), "").unwrap();
+
+        let listing = list_dir_inner(&d.0.to_string_lossy());
+        assert!(listing.error.is_none());
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["zzz", "a.md", "b.md"], "排序或隐藏文件处理不对");
+    }
+
+    /// 这个测试钉住两件事，都是 2026-08-07 实测出来的：
+    ///
+    /// 1. **我们自己的原子写会触发监听器。** 写 .md.tmp 再 rename，实测会收到 4 个事件
+    ///    （Modify(Name) / Create(File) / Modify(Name) / Modify(Data)）。`.tmp` 过滤挡不住，
+    ///    因为 rename 的**目标**就是 .md 本身。后果：前端无条件相信这个事件的话，
+    ///    连续打字时会弹出「文件已被外部修改」，其实是自己写的。
+    ///    修在前端（收到事件后读一次磁盘比内容），这里断言事件**会**来，钉住那个前提。
+    ///
+    /// 2. **FSEvents 报的路径是规范化过的。** 临时目录 /var/folders/... 会被报成
+    ///    /private/var/folders/...，跟监听时传进去的路径不相等。修之前这个测试就是
+    ///    因为这个超时失败的——所有事件都被路径比较静默丢掉了。这不只是测试环境的
+    ///    问题：用户导入任何含符号链接的路径都会让外部修改检测彻底失效且不报错。
+    #[test]
+    fn own_atomic_write_does_fire_watcher_on_target_path() {
+        use std::sync::mpsc;
+
+        let d = TmpDir::new("watch-self");
+        let p = d.join("笔记.md");
+        fs::write(&p, "原始内容").unwrap();
+
+        let (tx, rx) = mpsc::channel::<FileChangeEvent>();
+        let _watcher = create_watcher(p.clone(), move |ev| {
+            let _ = tx.send(ev);
+        })
+        .unwrap();
+
+        write_md_file(&p.to_string_lossy(), "新内容").unwrap();
+
+        // FSEvents 有延迟且会合并事件，给足 3 秒
+        let ev = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("自己写的文件也会触发监听事件——这正是前端要比内容的原因");
+        assert_eq!(
+            PathBuf::from(&ev.path),
+            p,
+            "上报的路径必须是监听时传进来的拼法（前端拿它跟 currentFile.path 比），不能是规范化后的"
+        );
+
+        // 顺带确认：内容确实写进去了，且 .tmp 没留下垃圾
+        assert_eq!(fs::read_to_string(&p).unwrap(), "新内容");
+        assert!(!d.join("笔记.md.tmp").exists(), ".tmp 应该被 rename 掉了");
+    }
+
+}
