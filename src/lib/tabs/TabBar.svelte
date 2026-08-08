@@ -3,8 +3,48 @@
   多标签栏：横向滚动 + 拖拽重排
 -->
 <script lang="ts">
-  import { tabs, activateTab, newTab, closeOtherTabs, reorderTabs } from "../stores/tabs.svelte";
+  import {
+    tabs,
+    activateTab,
+    newTab,
+    closeTab,
+    closeOtherTabs,
+    closeTabsToTheRight,
+    reorderTabs,
+  } from "../stores/tabs.svelte";
+  import ContextMenu from "../sidebar/ContextMenu.svelte";
+  import type { MenuItem } from "../sidebar/menu";
   import Tab from "./Tab.svelte";
+
+  // 右键菜单状态放在 TabBar 而不是 Tab：同时只该有一个菜单，
+  // 而且「关闭右侧」需要知道下标，那是 TabBar 才有的信息。
+  let menu = $state<{ x: number; y: number; tabId: string; index: number } | null>(null);
+
+  const menuItems = $derived.by<MenuItem[]>(() => {
+    if (!menu) return [];
+    const { tabId, index } = menu;
+    const hasOthers = tabs.list.length > 1;
+    const hasRight = index < tabs.list.length - 1;
+    return [
+      { label: "关闭", shortcut: "⌘W", onClick: () => void closeTab(tabId) },
+      {
+        label: "关闭其他",
+        disabled: !hasOthers,
+        onClick: () => {
+          // 「关闭其他」保留的是**激活**标签，所以先把右键的这个激活了
+          void (async () => {
+            await activateTab(tabId);
+            await closeOtherTabs();
+          })();
+        },
+      },
+      {
+        label: "关闭右侧全部",
+        disabled: !hasRight,
+        onClick: () => void closeTabsToTheRight(tabId),
+      },
+    ];
+  });
 
   let dragState = $state<{
     fromIndex: number | null;
@@ -55,12 +95,26 @@
         ondrop={(e) => handleDrop(e, i)}
         ondragend={handleDragEnd}
       >
-        <Tab {tab} active={tab.id === tabs.activeId} index={i} />
+        <Tab
+          {tab}
+          active={tab.id === tabs.activeId}
+          onContextMenu={(e) =>
+            (menu = { x: e.clientX, y: e.clientY, tabId: tab.id, index: i })}
+        />
       </div>
     {/each}
   </div>
   <button class="new-tab" onclick={() => newTab()} title="⌘T 新建标签">+</button>
 </div>
+
+{#if menu}
+  <ContextMenu
+    x={menu.x}
+    y={menu.y}
+    items={menuItems}
+    onClose={() => (menu = null)}
+  />
+{/if}
 
 <style>
   .tab-bar {

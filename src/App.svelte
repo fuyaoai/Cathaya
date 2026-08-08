@@ -152,10 +152,15 @@
     // 单文件模式下没有别的标签可以退回去，关掉就会变成"没有任何标签"这种
     // 死状态（而且那个界面提示按 ⌘T，但 ⌘T 在单文件模式下是关掉的）。
     // 所以这里关完立刻补一个空白标签，语义变成"关闭当前文件"。
+    //
+    // closeTab 现在是 async（关之前要落盘），补空白标签必须等它 resolve 之后再做：
+    // 同步写的话 tabs.list.length 读到的是"还没关掉"的旧长度，补不上。
     if (cmd && e.key === "w" && !e.shiftKey) {
       e.preventDefault();
-      if (activeTab) closeTab(activeTab.id);
-      if (!settings.useTabs && tabs.list.length === 0) newTab();
+      void (async () => {
+        if (activeTab) await closeTab(activeTab.id);
+        if (!settings.useTabs && tabs.list.length === 0) newTab();
+      })();
       return;
     }
 
@@ -193,7 +198,7 @@
       if (!settings.useTabs) return;
       const idx = parseInt(e.key, 10) - 1;
       if (idx < tabs.list.length) {
-        activateTab(tabs.list[idx].id);
+        void activateTab(tabs.list[idx].id);
       }
       return;
     }
