@@ -1,0 +1,278 @@
+<!--
+  SettingsPanel.svelte
+  设置面板。⌘, 唤起（macOS 的通用约定），Esc 关闭。
+
+  为什么是遮罩层而不是独立窗口：
+    多窗口在 v0.1 是占位状态（PRD 决策 D2），现在开不出第二个窗口。
+    遮罩层还能和 ⌘P / ⌘⇧P 共用一套观感，不多引入一种"这是个什么东西"。
+
+  这里每一项开关都带一句「为什么有这个开关」的说明。
+  原因是这些开关本身是**临时的**——它们存在是为了让老大用一段时间再决定
+  要不要把某个功能删掉。说明写清楚，几周后回来看才知道当初在犹豫什么。
+-->
+<script lang="ts">
+  import {
+    settings,
+    setSetting,
+    resetSettings,
+    type Settings,
+  } from "../stores/settings.svelte";
+
+  let { visible, onClose }: { visible: boolean; onClose: () => void } = $props();
+
+  type Row = {
+    key: keyof Settings;
+    label: string;
+    desc: string;
+    /** 关掉之后是什么效果，用大白话写 */
+    offHint: string;
+  };
+
+  const groups: { title: string; rows: Row[] }[] = [
+    {
+      title: "外观",
+      rows: [
+        {
+          key: "showBrand",
+          label: "顶栏显示 Cathaya 标志",
+          desc: "左上角的 🌲 和 app 名字。",
+          offHint: "关掉后顶栏只剩窗口按钮和右侧工具按钮，更沉浸。",
+        },
+        {
+          key: "showFilePath",
+          label: "顶栏显示文件名和路径",
+          desc: "当前文件的文件名 + 所在目录。",
+          offHint: "关掉后顶栏会变矮。文件名在标签栏和侧边栏里仍然看得到。",
+        },
+      ],
+    },
+    {
+      title: "打开方式",
+      rows: [
+        {
+          key: "useTabs",
+          label: "使用多标签页",
+          desc: "一个窗口里同时开多个文件，顶部有标签栏。",
+          offHint:
+            "关掉后一次只显示一个文件，点开新文件会就地换掉当前的（换之前自动保存）。⌘T / ⌘1-9 会失效。",
+        },
+      ],
+    },
+  ];
+
+  function handleKeydown(e: KeyboardEvent) {
+    // 别让 ⌘W / ⌘T 之类的全局快捷键在面板开着时穿透过去
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  }
+</script>
+
+{#if visible}
+  <div
+    class="settings-backdrop"
+    onclick={onClose}
+    onkeydown={handleKeydown}
+    role="presentation"
+  >
+    <div
+      class="settings"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={handleKeydown}
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
+      tabindex="-1"
+    >
+      <header class="settings-head">
+        <span class="title">设置</span>
+        <span class="hint">Esc</span>
+      </header>
+
+      <div class="settings-body">
+        <p class="preamble">
+          这几个开关是<strong>临时的</strong>——先用一段时间，想清楚了再决定把哪边写死。
+        </p>
+
+        {#each groups as g (g.title)}
+          <section class="group">
+            <h3 class="group-title">{g.title}</h3>
+            {#each g.rows as row (row.key)}
+              <label class="row">
+                <input
+                  type="checkbox"
+                  checked={settings[row.key]}
+                  onchange={(e) =>
+                    setSetting(row.key, e.currentTarget.checked)}
+                />
+                <span class="row-text">
+                  <span class="row-label">{row.label}</span>
+                  <span class="row-desc">{row.desc}</span>
+                  <span class="row-off">{row.offHint}</span>
+                </span>
+              </label>
+            {/each}
+          </section>
+        {/each}
+      </div>
+
+      <footer class="settings-foot">
+        <button class="reset-btn" onclick={resetSettings}>恢复默认</button>
+        <span class="foot-note">改动立即生效并自动保存</span>
+      </footer>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .settings-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.4);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 10vh;
+    z-index: 1000;
+  }
+
+  .settings {
+    width: 560px;
+    max-width: 92vw;
+    max-height: 76vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--cathaya-surface);
+    border: 1px solid var(--cathaya-border);
+    border-radius: 8px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+    overflow: hidden;
+    outline: none;
+  }
+
+  .settings-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--cathaya-border);
+  }
+
+  .title {
+    flex: 1;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--cathaya-fg);
+  }
+
+  .hint {
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 0.7rem;
+    color: var(--cathaya-muted);
+    border: 1px solid var(--cathaya-border);
+    border-radius: 3px;
+    padding: 0.05rem 0.3rem;
+  }
+
+  .settings-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.9rem 1rem 1.1rem;
+  }
+
+  .preamble {
+    margin: 0 0 1rem;
+    font-size: 0.8rem;
+    color: var(--cathaya-muted);
+    line-height: 1.5;
+  }
+
+  .group + .group {
+    margin-top: 1.3rem;
+  }
+
+  .group-title {
+    margin: 0 0 0.5rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--cathaya-muted);
+  }
+
+  .row {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+    padding: 0.55rem 0.6rem;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .row:hover {
+    background: var(--cathaya-border);
+  }
+
+  .row input {
+    margin-top: 0.15rem;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+  }
+
+  .row-label {
+    font-size: 0.88rem;
+    color: var(--cathaya-fg);
+  }
+
+  .row-desc {
+    font-size: 0.78rem;
+    color: var(--cathaya-muted);
+    line-height: 1.45;
+  }
+
+  .row-off {
+    font-size: 0.75rem;
+    color: var(--cathaya-muted);
+    opacity: 0.8;
+    line-height: 1.45;
+  }
+
+  .settings-foot {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0.6rem 1rem;
+    border-top: 1px solid var(--cathaya-border);
+  }
+
+  .reset-btn {
+    padding: 0.25rem 0.7rem;
+    background: transparent;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--cathaya-fg);
+    cursor: pointer;
+  }
+
+  .reset-btn:hover {
+    background: var(--cathaya-border);
+  }
+
+  .foot-note {
+    font-size: 0.75rem;
+    color: var(--cathaya-muted);
+  }
+</style>

@@ -1,0 +1,143 @@
+<!--
+  Tab.svelte
+  单个标签
+-->
+<script lang="ts">
+  import type { Tab } from "../stores/tabs.svelte";
+  import { closeTab, activateTab } from "../stores/tabs.svelte";
+
+  let {
+    tab,
+    active,
+    index,
+  }: {
+    tab: Tab;
+    active: boolean;
+    index: number;
+  } = $props();
+
+  function handleClick(e: MouseEvent) {
+    if (e.button === 1) {
+      // 中键 = 关闭
+      e.preventDefault();
+      closeTab(tab.id);
+    } else {
+      activateTab(tab.id);
+    }
+  }
+
+  function handleClose(e: MouseEvent) {
+    e.stopPropagation();
+    closeTab(tab.id);
+  }
+
+  function handleAuxClick(e: MouseEvent) {
+    if (e.button === 1) {
+      e.preventDefault();
+      closeTab(tab.id);
+    }
+  }
+</script>
+
+<button
+  class="tab"
+  class:active
+  onclick={handleClick}
+  onauxclick={handleAuxClick}
+  oncontextmenu={(e) => {
+    e.preventDefault();
+    // 简单右键菜单
+    if (confirm(`关闭 "${tab.title}"？${tab.dirty ? "（有未保存改动）" : ""}`)) {
+      closeTab(tab.id);
+    }
+  }}
+  title={tab.path || "未命名"}
+>
+  <span class="icon">{tab.path ? "📄" : "✏️"}</span>
+  <span class="title">{tab.title}</span>
+  {#if tab.dirty}
+    <span class="dirty-dot" title="未保存">●</span>
+  {/if}
+  <span
+    class="close"
+    onclick={handleClose}
+    onmousedown={(e) => e.stopPropagation()}
+    role="button"
+    tabindex="0"
+    title="关闭"
+  >
+    ×
+  </span>
+</button>
+
+<style>
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.3rem 0.7rem;
+    background: transparent;
+    border: none;
+    border-right: 1px solid var(--cathaya-border);
+    color: var(--cathaya-muted);
+    font-size: 0.8rem;
+    cursor: pointer;
+    max-width: 220px;
+    min-width: 80px;
+    position: relative;
+    height: 100%;
+    -webkit-app-region: no-drag;
+  }
+
+  .tab:hover {
+    background: var(--cathaya-border);
+    color: var(--cathaya-fg);
+  }
+
+  .tab.active {
+    background: var(--cathaya-bg);
+    color: var(--cathaya-fg);
+    border-bottom: 2px solid var(--cathaya-accent);
+  }
+
+  .icon {
+    flex-shrink: 0;
+    font-size: 0.85em;
+  }
+
+  .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    text-align: left;
+  }
+
+  .dirty-dot {
+    color: #d97706;
+    font-size: 0.7em;
+    flex-shrink: 0;
+  }
+
+  .close {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3px;
+    font-size: 0.9em;
+    color: var(--cathaya-muted);
+  }
+
+  .close:hover {
+    background: var(--cathaya-border);
+    color: var(--cathaya-fg);
+  }
+
+  .tab.active .close:hover {
+    background: var(--cathaya-accent);
+    color: white;
+  }
+</style>

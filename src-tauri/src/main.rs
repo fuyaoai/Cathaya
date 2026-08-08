@@ -1,0 +1,270 @@
+// Prevents additional console window on Windows in release, DO NOT REMOVE!!
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+// Cathaya Tauri 2 入口
+// 所有 #[tauri::command] 都放这里（不能放 lib.rs，原因见 lib.rs 注释）
+
+use std::path::PathBuf;
+
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use cathaya_lib::{
+    copy_file_inner, create_dir_inner, create_file_inner, create_watcher, delete_path_inner,
+    list_dir_inner, load_state_inner, open_trash_inner, queue_pending_files, read_md_file,
+    rename_path_inner, reveal_in_finder_inner, save_state_inner, trash_path_inner, write_md_file,
+    DirListing, FileChangeEvent, FilePayload, PendingFiles, WatcherState,
+};
+
+/// 后端 → 前端：「有文件要打开，来 take」
+const OPEN_FILES_EVENT: &str = "cathaya://open-files";
+
+// ===== 文件 IO =====
+
+#[tauri::command]
+fn read_file(path: String) -> Result<FilePayload, String> {
+    let content = read_md_file(&path)?;
+    Ok(FilePayload { path, content })
+}
+
+#[tauri::command]
+fn write_file(path: String, content: String) -> Result<(), String> {
+    write_md_file(&path, &content)
+}
+
+// ===== 文件监听 =====
+
+#[tauri::command]
+fn watch_file(
+    app: AppHandle,
+    state: State<'_, WatcherState>,
+    path: String,
+) -> Result<(), String> {
+    let pb = PathBuf::from(&path);
+
+    {
+        let guard = state.current.lock().unwrap();
+        if let Some((existing, _)) = guard.as_ref() {
+            if existing == &pb {
+                return Ok(());
+            }
+        }
+    }
+
+    {
+        let mut guard = state.current.lock().unwrap();
+        *guard = None;
+    }
+
+    let app_clone = app.clone();
+    let watcher = create_watcher(pb.clone(), move |event: FileChangeEvent| {
+        let _ = app_clone.emit("file-changed", event);
+    })?;
+
+    {
+        let mut guard = state.current.lock().unwrap();
+        *guard = Some((pb, watcher));
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn unwatch_file(state: State<'_, WatcherState>) -> Result<(), String> {
+    let mut guard = state.current.lock().unwrap();
+    *guard = None;
+    Ok(())
+}
+
+// ===== 文件系统操作 =====
+
+#[tauri::command]
+fn list_dir(path: String) -> DirListing {
+    list_dir_inner(&path)
+}
+
+#[tauri::command]
+fn create_dir(path: String) -> Result<(), String> {
+    create_dir_inner(&path)
+}
+
+#[tauri::command]
+fn create_file(path: String) -> Result<(), String> {
+    create_file_inner(&path)
+}
+
+/// 默认删除：挪进废纸篓，可在访达里「放回原处」
+#[tauri::command]
+fn trash_path(path: String) -> Result<(), String> {
+    trash_path_inner(&path)
+}
+
+/// 永久删除，前端必须先弹确认框
+#[tauri::command]
+fn delete_path(path: String) -> Result<(), String> {
+    delete_path_inner(&path)
+}
+
+/// 创建副本，返回新文件的路径（前端拿它来定位/高亮新项）
+#[tauri::command]
+fn copy_file(path: String) -> Result<String, String> {
+    copy_file_inner(&path)
+}
+
+#[tauri::command]
+fn rename_path(from: String, to: String) -> Result<(), String> {
+    rename_path_inner(&from, &to)
+}
+
+#[tauri::command]
+fn reveal_in_finder(path: String) -> Result<(), String> {
+    reveal_in_finder_inner(&path)
+}
+
+#[tauri::command]
+fn open_trash() -> Result<(), String> {
+    open_trash_inner()
+}
+
+// ===== 持久化 =====
+
+#[tauri::command]
+fn load_state(app: AppHandle, key: String) -> Result<serde_json::Value, String> {
+    load_state_inner(&app, &key)
+}
+
+#[tauri::command]
+fn save_state(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<(), String> {
+    save_state_inner(&app, &key, value)
+}
+
+// ===== 从 Finder / 命令行打开文件 =====
+
+/// 前端取走待打开的文件列表（取走即清空，所以不会重复打开）
+#[tauri::command]
+fn take_pending_files(state: State<'_, PendingFiles>) -> Vec<String> {
+    let mut guard = state.paths.lock().unwrap();
+    let taken = std::mem::take(&mut *guard);
+    eprintln!("[CATHAYA PENDING] 前端取走 {} 个文件: {:?}", taken.len(), taken);
+    taken
+}
+
+/// 收到文件 → 入队 → 通知前端 + 把窗口提到前面
+fn accept_files(app: &AppHandle, paths: Vec<String>) {
+    let state = app.state::<PendingFiles>();
+    if !queue_pending_files(&state, paths) {
+        return;
+    }
+    let _ = app.emit(OPEN_FILES_EVENT, ());
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+// ===== 元信息 =====
+
+#[tauri::command]
+fn get_recent_files() -> Result<Vec<String>, String> {
+    Ok(vec![]) // P2: 改走 load_state
+}
+
+#[tauri::command]
+fn get_app_info() -> serde_json::Value {
+    serde_json::json!({
+        "name": "Cathaya",
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "stage": "P2",
+    })
+}
+
+// ===== 入口 =====
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(WatcherState::default())
+        .manage(PendingFiles::default())
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            write_file,
+            watch_file,
+            unwatch_file,
+            list_dir,
+            create_dir,
+            create_file,
+            trash_path,
+            delete_path,
+            copy_file,
+            rename_path,
+            reveal_in_finder,
+            open_trash,
+            load_state,
+            save_state,
+            get_recent_files,
+            get_app_info,
+            take_pending_files,
+        ])
+        .setup(|app| {
+            eprintln!("[CATHAYA SETUP] start");
+            if let Ok(dir) = app.path().app_data_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                eprintln!("[CATHAYA SETUP] data dir: {:?}", dir);
+            }
+
+            // 列所有 webview window
+            let windows = app.webview_windows();
+            eprintln!("[CATHAYA SETUP] webview windows count: {}", windows.len());
+            for (label, _w) in windows.iter() {
+                eprintln!("[CATHAYA SETUP]   - label: {}", label);
+            }
+
+            // 强制拿焦点 + 提到最前
+            #[cfg(target_os = "macos")]
+            {
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+                eprintln!("[CATHAYA SETUP] set activation policy Regular");
+                if let Some(window) = app.get_webview_window("main") {
+                    eprintln!("[CATHAYA SETUP] found 'main' window, showing");
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                } else {
+                    eprintln!("[CATHAYA SETUP] NO 'main' window found!");
+                }
+            }
+
+            eprintln!("[CATHAYA SETUP] done");
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    // 命令行启动：`cathaya foo.md` / `open -a Cathaya foo.md`
+    // （macOS 从 Finder 双击走的不是 argv，而是下面的 RunEvent::Opened）
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if !argv.is_empty() {
+        accept_files(app.handle(), argv);
+    }
+
+    app.run(|_app_handle, _event| {
+        // macOS/iOS 专有：Finder 双击、拖到 Dock 图标、`open` 命令都走这里。
+        // 注意它可能在 webview 就绪前就触发，所以只入队 + emit，不直接操作前端。
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = &_event {
+            let paths: Vec<String> = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().to_string())
+                .collect();
+            eprintln!("[CATHAYA OPENED] {:?}", paths);
+            accept_files(_app_handle, paths);
+        }
+    });
+}
