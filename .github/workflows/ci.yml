@@ -1,0 +1,64 @@
+# Cathaya CI
+#
+# 只跑本机已经验证过能跑绿的三件事，不多加：
+#   pnpm check  —— svelte-check，280 files 0 errors
+#   pnpm test   —— vitest，前端竞态回归测试
+#   cargo test  —— 14 个测试（13 个单元 + fsync 代价测量）
+#
+# 故意**没有**加的：
+#   - cargo fmt --check / clippy：本机连 rustfmt 组件都没装，我没法先验证
+#     它能过。加一个自己没跑过的检查进来，等于让 CI 一上线就是红的。
+#     哪天装了 rustfmt、本地跑绿了，再加。
+#   - pnpm tauri build：完整打包一次一分多钟，而且不签名的产物没人用。
+#     等要发版了再单独开一个 release workflow。
+#
+# runner 必须是 macOS：Cathaya 是 macOS-only（用了 FSEvents 和 ~/.Trash），
+# ubuntu 上 cargo test 根本编不过。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一个分支连续推两次，把前一次还在跑的取消掉，省 macOS runner 的额度
+# （macOS runner 按 10 倍计费）
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # --frozen-lockfile：lockfile 跟 package.json 不一致就直接失败，
+      # 而不是"顺手改一下 lockfile 然后装个别的版本"。
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check
+
+      - run: pnpm test
+
+      # 工具链固定用 stable。注意 src-tauri/Cargo.toml 声明了
+      # rust-version = "1.85"——cargo 会为了维持这个声明**静默降级依赖**，
+      # 所以这里绝不能用比 1.85 更老的工具链，否则装到的依赖版本和本机不一样。
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
