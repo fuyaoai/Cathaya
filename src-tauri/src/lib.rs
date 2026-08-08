@@ -117,7 +117,27 @@ pub fn queue_pending_files(state: &PendingFiles, incoming: Vec<String>) -> bool 
 
 // ===== 工具函数（不带宏） =====
 
+/// 单个文件的读取上限。
+///
+/// 为什么要有上限：`read_to_string` 会把整个文件一次性读进内存，没有上限的话
+/// 误点一个 GB 级的文件（比如日志、数据导出，扩展名恰好是 .txt）就会把内存吃光。
+/// 而且这条路径最终要交给 Tiptap/ProseMirror，它在远小于这个数的体积上就已经不可用了，
+/// 所以这个上限的作用是「明确失败」而不是「限制功能」——宁可给一句看得懂的错误，
+/// 也不要让 app 卡死或被系统杀掉。
+///
+/// 16 MiB 的量级参考：纯中文约 550 万字，纯英文约 1600 万字符。
+pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
 pub fn read_md_file(path: &str) -> Result<String, String> {
+    // 先看大小再读。metadata 会跟随符号链接，拿到的是目标文件的真实大小。
+    let meta = fs::metadata(path).map_err(|e| format!("Failed to read {}: {}", path, e))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "文件太大（{:.1} MB），Cathaya 只打开 {} MB 以内的文本文件",
+            meta.len() as f64 / (1024.0 * 1024.0),
+            MAX_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {}", path, e))
 }
 
@@ -642,4 +662,39 @@ mod tests {
         assert!(!d.join("笔记.md.tmp").exists(), ".tmp 应该被 rename 掉了");
     }
 
+    /// 超过上限的文件必须**明确报错**，而不是硬读进内存。
+    ///
+    /// 用 set_len 造一个稀疏文件：它在 metadata 里是 MAX+1 字节，但实际不占磁盘，
+    /// 所以这个测试不会真的写 16 MB 出来。这同时也验证了「先看 metadata 再读」
+    /// 这个顺序是对的——如果实现改成先 read_to_string 再判断长度，
+    /// 这个测试会变慢并且真的分配 16 MB，等于自己会喊出来。
+    #[test]
+    fn read_md_file_refuses_oversized_file() {
+        let d = TmpDir::new("too-big");
+        let p = d.join("巨大.md");
+        let f = fs::File::create(&p).unwrap();
+        f.set_len(MAX_FILE_BYTES + 1).unwrap();
+        drop(f);
+
+        let err = read_md_file(&d.s("巨大.md")).expect_err("超限文件必须报错");
+        assert!(
+            err.contains("文件太大"),
+            "错误信息要让用户看得懂，而不是底层 IO 错误；实际得到: {}",
+            err
+        );
+
+        // 边界另一侧：正常大小的文件照样能读，别把上限写成了「什么都读不了」
+        let ok = d.join("正常.md");
+        fs::write(&ok, "一句话").unwrap();
+        assert_eq!(read_md_file(&d.s("正常.md")).unwrap(), "一句话");
+    }
+
+    /// 文件不存在时要报错，不能 panic。
+    /// 加了 metadata 那一步之后错误来源变了（以前是 read_to_string 报，现在是 metadata 报），
+    /// 这个测试钉住「不管从哪报，对外行为不变」。
+    #[test]
+    fn read_md_file_missing_file_is_error_not_panic() {
+        let d = TmpDir::new("missing");
+        assert!(read_md_file(&d.s("不存在.md")).is_err());
+    }
 }
