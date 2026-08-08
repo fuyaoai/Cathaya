@@ -165,6 +165,7 @@
       onkeydown={handleKeydown}
       role="dialog"
       aria-modal="true"
+      tabindex="-1"
     >
       <div class="search-bar">
         <span class="icon">⌘</span>

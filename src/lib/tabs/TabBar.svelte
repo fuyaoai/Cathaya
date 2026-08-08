@@ -49,6 +49,7 @@
         class:dragging={dragState.fromIndex === i}
         class:over={dragState.overIndex === i && dragState.fromIndex !== i}
         draggable="true"
+        role="presentation"
         ondragstart={(e) => handleDragStart(e, i)}
         ondragover={(e) => handleDragOver(e, i)}
         ondrop={(e) => handleDrop(e, i)}

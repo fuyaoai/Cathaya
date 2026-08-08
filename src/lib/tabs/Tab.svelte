@@ -26,7 +26,9 @@
     }
   }
 
-  function handleClose(e: MouseEvent) {
+  // 鼠标点 × 和键盘敲回车都走这里，所以只要 Event 的 stopPropagation，
+  // 不要收窄成 MouseEvent。
+  function handleClose(e: Event) {
     e.stopPropagation();
     closeTab(tab.id);
   }
@@ -61,6 +63,15 @@
   <span
     class="close"
     onclick={handleClose}
+    onkeydown={(e) => {
+      // 这个 × 有 tabindex="0"，键盘能聚焦到它——但只挂 onclick 的话
+      // 聚焦上去按回车/空格什么也不会发生，等于「看得见摸不着」。
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleClose(e);
+      }
+    }}
     onmousedown={(e) => e.stopPropagation()}
     role="button"
     tabindex="0"
