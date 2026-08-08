@@ -19,14 +19,30 @@ use cathaya_lib::{
 const OPEN_FILES_EVENT: &str = "cathaya://open-files";
 
 // ===== 文件 IO =====
+//
+// 为什么这些命令写成 `#[tauri::command(async)]` 而不是裸的 `#[tauri::command]`：
+//
+// 裸写法在 Tauri 2 里等于 `ExecutionContext::Blocking`，宏展开出来是
+// `let result = 函数(...)` —— **原地同步调用，全链路没有任何线程切换**
+// （tauri-macros wrapper.rs:50/415 → tauri webview/mod.rs:1741 的 on_message
+// → ipc/protocol.rs:35 的 message_handler，全都只是同步转发，没有一处 spawn）。
+// 也就是说命令体直接跑在 IPC 投递线程上，在 macOS 上就是主线程/UI 线程。
+// 读一个大文件或者遍历一个很深的目录期间，界面会僵住。
+//
+// 加上 `(async)` 之后，非 async 的 fn 会被丢到 tauri 的阻塞线程池（"sync_threadpool"），
+// 函数签名一个字都不用改。
+//
+// 例外：watch_file / unwatch_file / take_pending_files 保持同步。
+// 它们的参数里有 `State<'_, T>`（借用 InvokeMessage，搬到别的线程有生命周期问题），
+// 而且函数体只是取个 mutex，本来就不阻塞。
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_file(path: String) -> Result<FilePayload, String> {
     let content = read_md_file(&path)?;
     Ok(FilePayload { path, content })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_file(path: String, content: String) -> Result<(), String> {
     write_md_file(&path, &content)
 }
@@ -77,62 +93,62 @@ fn unwatch_file(state: State<'_, WatcherState>) -> Result<(), String> {
 
 // ===== 文件系统操作 =====
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_dir(path: String) -> DirListing {
     list_dir_inner(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_dir(path: String) -> Result<(), String> {
     create_dir_inner(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_file(path: String) -> Result<(), String> {
     create_file_inner(&path)
 }
 
 /// 默认删除：挪进废纸篓，可在访达里「放回原处」
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_path(path: String) -> Result<(), String> {
     trash_path_inner(&path)
 }
 
 /// 永久删除，前端必须先弹确认框
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_path(path: String) -> Result<(), String> {
     delete_path_inner(&path)
 }
 
 /// 创建副本，返回新文件的路径（前端拿它来定位/高亮新项）
-#[tauri::command]
+#[tauri::command(async)]
 fn copy_file(path: String) -> Result<String, String> {
     copy_file_inner(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_path(from: String, to: String) -> Result<(), String> {
     rename_path_inner(&from, &to)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_in_finder(path: String) -> Result<(), String> {
     reveal_in_finder_inner(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_trash() -> Result<(), String> {
     open_trash_inner()
 }
 
 // ===== 持久化 =====
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_state(app: AppHandle, key: String) -> Result<serde_json::Value, String> {
     load_state_inner(&app, &key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_state(
     app: AppHandle,
     key: String,
