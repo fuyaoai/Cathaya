@@ -18,6 +18,7 @@
 // lib.rs 放数据结构 + 工具函数
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -150,11 +151,49 @@ pub fn write_md_file(path: &str, content: &str) -> Result<(), String> {
             .map_err(|e| format!("Failed to create parent dir: {}", e))?;
     }
 
-    fs::write(&tmp_path, content)
-        .map_err(|e| format!("Failed to write tmp {}: {}", tmp_path.display(), e))?;
+    write_atomic(&tmp_path, p, content.as_bytes())
+        .map_err(|e| format!("Failed to write {}: {}", path, e))
+}
 
-    fs::rename(&tmp_path, p).map_err(|e| format!("Failed to rename tmp to {}: {}", path, e))?;
-
+/// 真正原子的「写 tmp → 落盘 → rename → 目录项落盘」。
+///
+/// 为什么不能只 `fs::write` + `fs::rename`：
+/// `fs::write` 返回 Ok 只代表数据交给了内核缓存，**不代表落盘**。断电/内核崩溃时
+/// 可能出现「rename 已经生效，但内容还是空的」——结果是一个长度为 0 的 .md，
+/// 而旧内容已经被 rename 覆盖没了。写 tmp + rename 这套动作的全部意义就是
+/// 「要么旧的要么新的，绝不出现半截的」，少了 fsync 这个保证根本不成立。
+///
+/// 两次 fsync 各管一件事，缺一不可：
+///   - `f.sync_all()`  ：保证 tmp 文件的**内容**落盘
+///   - 父目录 `sync_all()`：保证 rename 这个**目录项变更**落盘
+/// 只做前者的话，可能内容在盘上但"新名字"还没有，重启后文件又变回旧的。
+///
+/// 代价实测（见 tests/fsync_cost.rs，2026-08-08，62 KB 内容，本机 SSD）：
+///   无 fsync 0.305 ms → 加文件 fsync 5.405 ms → 再加目录 fsync 8.126 ms
+/// 净增约 7.8 ms。5 ms 这个量级说明 macOS 上 `sync_all` 做的是真正的刷盘屏障
+/// （普通 fsync 只会是 0.1 ms 级）。
+///
+/// 为什么这个代价可以接受：调用方 `write_file` 是 `#[tauri::command(async)]`，
+/// 跑在阻塞线程池上而不是 UI 线程，8 ms 用户感觉不到。
+/// **反过来说：如果以后有人把那个 (async) 去掉，这 8 ms 就会变成每次保存卡一下界面。**
+fn write_atomic(tmp: &Path, target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(tmp, target)?;
+    // 父目录 fsync 拿不到就算了：不是所有文件系统都支持对目录 fsync，
+    // 内容本身已经落盘了，为此让整个保存失败不划算。
+    if let Some(parent) = target.parent() {
+        if let Ok(d) = fs::File::open(parent) {
+            let _ = d.sync_all();
+        }
+    }
     Ok(())
 }
 
@@ -458,10 +497,12 @@ pub fn save_state_inner(
     let path = state_file(app, key)?;
     let content = serde_json::to_string_pretty(&value)
         .map_err(|e| format!("Failed to serialize state: {}", e))?;
-    // 原子写
+    // 原子写 + fsync。这里比用户文档更需要 fsync：
+    // load_state 遇到坏 JSON 会返回 Err，前端 catch 之后静默退回默认值——
+    // 也就是说 folders.json 一旦写坏，你导入的文件夹列表会**无声无息地全部消失**。
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, content).map_err(|e| format!("Failed to write state: {}", e))?;
-    fs::rename(&tmp, &path).map_err(|e| format!("Failed to rename state: {}", e))?;
+    write_atomic(&tmp, &path, content.as_bytes())
+        .map_err(|e| format!("Failed to write state {}: {}", path.display(), e))?;
     Ok(())
 }
 
