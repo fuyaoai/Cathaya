@@ -40,3 +40,9 @@ yarn-debug.log*
 .env
 .env.local
 .env.*.local
+
+# 本地工作笔记（PRD 是私有的、给老大自己看的，不进公开仓库）
+# 跟代码放一起只是为了方便，等以后觉得乱了可以挪到仓库外面。
+# 两条都写上：PRD.md 是历史残留要挡掉，PRD.local.md 是当前在用的真本。
+PRD.md
+PRD.local.md
