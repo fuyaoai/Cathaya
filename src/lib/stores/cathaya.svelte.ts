@@ -53,6 +53,22 @@ let unlistenFileChanged: UnlistenFn | null = null;
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const AUTOSAVE_DELAY = 1500; // 1.5s
 
+/**
+ * 「第几次切文件」的序号。每次 $effect 跑就 +1。
+ *
+ * 为什么需要它：loadFile 是异步的，而 $effect 里**不能 await**（await 之后
+ * 读到的依赖不会被追踪，而且 effect 本来就是同步返回的）。所以快速切标签时
+ * 会有多个 loadFile 同时在飞，谁先谁后完全看 read_file 的耗时。
+ *
+ * 没有这个序号会出三件事（都有回归测试盯着，见 fileSync.test.svelte.ts）：
+ *   1. 慢的那次后返回，把 currentFile 覆盖成**已经切走**的文件内容；
+ *   2. watch_file 最后一次调用是旧文件，于是当前文件的外部改动收不到通知；
+ *   3. 监听器泄漏——见 loadFile 里的注释。
+ *
+ * loadFile 每过一个 await 就对一次序号，不是自己那一代就立刻收手。
+ */
+let loadGeneration = 0;
+
 // ===== 内部：currentFile 跟 activeTab 同步 =====
 
 // 当 activeTab 变化时，加载对应文件
@@ -60,11 +76,8 @@ const AUTOSAVE_DELAY = 1500; // 1.5s
 export function initFileSync(): void {
   $effect(() => {
     const tab = getActiveTab();
-    // 取消旧监听
-    if (unlistenFileChanged) {
-      unlistenFileChanged();
-      unlistenFileChanged = null;
-    }
+    const gen = ++loadGeneration;
+
     invoke("unwatch_file").catch(() => {});
 
     if (!tab) {
@@ -80,7 +93,7 @@ export function initFileSync(): void {
 
     if (tab.path) {
       // 有路径：读 + 监听
-      loadFile(tab.path);
+      void loadFile(tab.path, gen);
     } else {
       // 空白标签
       currentFile.path = null;
@@ -92,9 +105,37 @@ export function initFileSync(): void {
   });
 }
 
-async function loadFile(path: string): Promise<void> {
+/**
+ * 确保「磁盘上的文件变了」这个监听器**只注册一次**。
+ *
+ * 原来是每次 loadFile 都 listen 一遍、切文件时先 unlisten 上一个。
+ * 那个写法在快速切标签时必漏：第二次 effect 跑的时候，第一次的 loadFile
+ * 还停在 await 上、还没给 unlistenFileChanged 赋值，所以「取消旧监听」
+ * 那段看到的是 null，什么也没取消；两次 listen 都成功之后又都往同一个
+ * 变量上写，先到的那个就永远没人能取消了。
+ *
+ * 根本上这个监听器**不需要**跟着文件走：后端一次只 watch 一个文件，
+ * 而 handleFileChanged 自己会拿 payload.path 跟 currentFile.path 比。
+ * 注册一次、活到进程结束，整类竞态直接消失。
+ */
+async function ensureFileChangedListener(): Promise<void> {
+  if (unlistenFileChanged) return;
+  // 占位，防止两个并发的 loadFile 都以为自己该注册
+  unlistenFileChanged = () => {};
+  unlistenFileChanged = await listen<{ path: string; kind: string }>(
+    "file-changed",
+    (event) => {
+      void handleFileChanged(event.payload);
+    },
+  );
+}
+
+async function loadFile(path: string, gen: number): Promise<void> {
   try {
     const result = await invoke<{ path: string; content: string }>("read_file", { path });
+    // 已经切到别的文件了 → 这份内容是过期的，一个字都不能往 currentFile 里写
+    if (gen !== loadGeneration) return;
+
     currentFile.path = result.path;
     currentFile.content = result.content;
     currentFile.dirty = null;
@@ -105,16 +146,13 @@ async function loadFile(path: string): Promise<void> {
 
     addToRecent(result.path);
 
-    // 监听变化
-    unlistenFileChanged = await listen<{ path: string; kind: string }>(
-      "file-changed",
-      (event) => {
-        void handleFileChanged(event.payload);
-      },
-    );
+    await ensureFileChangedListener();
+    if (gen !== loadGeneration) return;
 
     await invoke("watch_file", { path });
   } catch (err) {
+    // 出错提示也要认代：切走之后再冒出「打开失败」是在说别人的事
+    if (gen !== loadGeneration) return;
     saveStatus.state = "error";
     saveStatus.message = `打开失败: ${err}`;
   }
