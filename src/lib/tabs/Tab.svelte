@@ -9,20 +9,20 @@
   let {
     tab,
     active,
-    index,
+    onContextMenu,
   }: {
     tab: Tab;
     active: boolean;
-    index: number;
+    onContextMenu: (e: MouseEvent) => void;
   } = $props();
 
   function handleClick(e: MouseEvent) {
     if (e.button === 1) {
       // 中键 = 关闭
       e.preventDefault();
-      closeTab(tab.id);
+      void closeTab(tab.id);
     } else {
-      activateTab(tab.id);
+      void activateTab(tab.id);
     }
   }
 
@@ -30,13 +30,13 @@
   // 不要收窄成 MouseEvent。
   function handleClose(e: Event) {
     e.stopPropagation();
-    closeTab(tab.id);
+    void closeTab(tab.id);
   }
 
   function handleAuxClick(e: MouseEvent) {
     if (e.button === 1) {
       e.preventDefault();
-      closeTab(tab.id);
+      void closeTab(tab.id);
     }
   }
 </script>
@@ -48,10 +48,7 @@
   onauxclick={handleAuxClick}
   oncontextmenu={(e) => {
     e.preventDefault();
-    // 简单右键菜单
-    if (confirm(`关闭 "${tab.title}"？${tab.dirty ? "（有未保存改动）" : ""}`)) {
-      closeTab(tab.id);
-    }
+    onContextMenu(e);
   }}
   title={tab.path || "未命名"}
 >

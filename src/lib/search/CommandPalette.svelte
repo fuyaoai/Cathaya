@@ -55,13 +55,13 @@
             shortcut: "⌘W",
             action: () => {
               const active = tabs.list.find((t) => t.id === tabs.activeId);
-              if (active) closeTab(active.id);
+              if (active) void closeTab(active.id);
             },
           },
           {
             id: "close-others",
             label: "关闭其他标签",
-            action: () => closeOtherTabs(),
+            action: () => void closeOtherTabs(),
           },
         ]
       : [];

@@ -12,6 +12,7 @@
 //   语义是老大定的：**先自动保存，然后直接换，不弹确认**——因为已经有 1.5s
 //   自动保存了，"未保存"这个状态本来就很短命，再弹窗只是打断。
 
+import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { settings } from "./settings.svelte";
 
 export type Tab = {
@@ -33,6 +34,22 @@ let flushSave: (() => Promise<void>) | null = null;
 
 export function registerSaveFlusher(fn: () => Promise<void>): void {
   flushSave = fn;
+}
+
+/**
+ * 把当前激活标签待保存的改动落盘。
+ *
+ * 这是「切走 / 关掉当前标签」之前唯一的一道防线，因为**编辑中的内容只存在于
+ * cathaya store 的 currentFile.dirty 里，不在 Tab 对象上**。activeId 一变，
+ * cathaya 的 $effect 就会 loadFile(新路径) 把 currentFile 整个覆盖掉——
+ * 不先落盘的话那份内容就真的没了，而 tab.dirty 还留着 true，
+ * 小圆点会一直亮着骗人（背后已经没有内容）。
+ */
+async function flushActiveTab(): Promise<void> {
+  const current = getActiveTab();
+  if (current?.dirty && flushSave) {
+    await flushSave();
+  }
 }
 
 
@@ -154,16 +171,41 @@ export function newTab(path: string | null = null): string {
 
 /**
  * 关闭标签
- * - 如果有脏数据 → 弹 confirm
- * - 激活下一个或上一个
+ *
+ * 关的是当前激活标签且有改动 → **先落盘，不弹确认**。
+ * 这跟文件头写的单文件模式规矩是同一条：已经有 1.5s 自动保存了，
+ * "未保存"这个状态本来就很短命，再弹窗只是打断。
+ *
+ * 只有一种情况该问用户：落盘**失败**了（磁盘满、权限、文件被别人锁住）。
+ * 这时 dirty 还是 true，继续关就是真的丢内容，所以必须问。
+ *
+ * @param opts.flush 传 false = 不要落盘，直接关。
+ *   给 closeTabByPath 用：那条路径是「文件已经被删/进废纸篓了」才调的，
+ *   这时候落盘会**把刚删掉的文件又写回来**。
  */
-export function closeTab(id: string): void {
+export async function closeTab(
+  id: string,
+  opts: { flush?: boolean } = {},
+): Promise<void> {
+  const { flush = true } = opts;
   const idx = tabs.list.findIndex((t) => t.id === id);
   if (idx < 0) return;
 
   const tab = tabs.list[idx];
-  if (tab.dirty) {
-    const ok = confirm(`"${tab.title}" 有未保存的改动，确定关闭？`);
+
+  if (flush && tab.id === tabs.activeId && tab.dirty && flushSave) {
+    await flushSave();
+  }
+
+  // await 期间列表可能已经变了（比如用户又关了别的标签），重新定位。
+  const freshIdx = tabs.list.findIndex((t) => t.id === id);
+  if (freshIdx < 0) return;
+
+  if (flush && tabs.list[freshIdx].dirty) {
+    const ok = await confirmDialog(
+      `「${tab.title}」的改动没能保存成功，关掉就会丢失。仍然关闭？`,
+      { title: "改动未保存", kind: "warning", okLabel: "仍然关闭", cancelLabel: "取消" },
+    );
     if (!ok) return;
   }
 
@@ -176,7 +218,7 @@ export function closeTab(id: string): void {
       tabs.activeId = null;
     } else {
       // 优先激活右边，没有就左边
-      const newIdx = Math.min(idx, newList.length - 1);
+      const newIdx = Math.min(freshIdx, newList.length - 1);
       tabs.activeId = newList[newIdx].id;
     }
   }
@@ -185,35 +227,74 @@ export function closeTab(id: string): void {
 /**
  * 关闭其他标签 / 全部（保留激活的）
  */
-export function closeOtherTabs(): void {
-  if (!tabs.activeId) {
-    tabs.list = [];
-    return;
-  }
-  const active = tabs.list.find((t) => t.id === tabs.activeId);
+export async function closeOtherTabs(): Promise<void> {
+  const active = getActiveTab();
   if (!active) {
     tabs.list = [];
     tabs.activeId = null;
     return;
   }
-  // 是否有其他脏数据
-  const othersDirty = tabs.list.some(
-    (t) => t.id !== tabs.activeId && t.dirty,
-  );
-  if (othersDirty) {
-    const ok = confirm("其他标签有未保存的改动，确定关闭？");
+
+  // 保留的是激活标签本身，所以它的改动要落盘
+  if (active.dirty && flushSave) {
+    await flushSave();
+  }
+
+  // 其他标签在「切走时落盘」之后正常不会是 dirty。
+  // 真出现只能是之前某次落盘失败，那些内容已经找不回来了，所以要问一句。
+  if (tabs.list.some((t) => t.id !== active.id && t.dirty)) {
+    const ok = await confirmDialog(
+      "有标签的改动没能保存成功，关掉就会丢失。仍然关闭其他标签？",
+      { title: "改动未保存", kind: "warning", okLabel: "仍然关闭", cancelLabel: "取消" },
+    );
     if (!ok) return;
   }
+
   tabs.list = [active];
 }
 
 /**
- * 激活标签
+ * 关闭某个标签右侧的全部标签
  */
-export function activateTab(id: string): void {
-  if (tabs.list.some((t) => t.id === id)) {
+export async function closeTabsToTheRight(id: string): Promise<void> {
+  const idx = tabs.list.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const doomed = tabs.list.slice(idx + 1);
+  if (doomed.length === 0) return;
+
+  // 要关掉的里面包含当前激活标签 → 它的改动只存在于 currentFile.dirty，先落盘
+  if (doomed.some((t) => t.id === tabs.activeId)) {
+    await flushActiveTab();
+  }
+
+  if (tabs.list.slice(idx + 1).some((t) => t.dirty)) {
+    const ok = await confirmDialog(
+      "右侧有标签的改动没能保存成功，关掉就会丢失。仍然关闭？",
+      { title: "改动未保存", kind: "warning", okLabel: "仍然关闭", cancelLabel: "取消" },
+    );
+    if (!ok) return;
+  }
+
+  tabs.list = tabs.list.slice(0, idx + 1);
+  if (!tabs.list.some((t) => t.id === tabs.activeId)) {
     tabs.activeId = id;
   }
+}
+
+/**
+ * 激活标签
+ *
+ * 必须先把当前标签落盘再换 activeId——原因见 flushActiveTab 的注释。
+ * 修之前这里是「只改 activeId」，多标签模式下 1.5 秒内切走就会静默丢掉刚打的字。
+ * 单文件模式那条路径（switchSingleTabTo）一直是对的，多标签这条漏了。
+ */
+export async function activateTab(id: string): Promise<void> {
+  if (id === tabs.activeId) return;
+  if (!tabs.list.some((t) => t.id === id)) return;
+  await flushActiveTab();
+  // 落盘期间标签可能已经被关掉了
+  if (!tabs.list.some((t) => t.id === id)) return;
+  tabs.activeId = id;
 }
 
 /**
@@ -230,12 +311,14 @@ export function setTabDirty(path: string | null, dirty: boolean): void {
 }
 
 /**
- * 文件被外部删除 → 关标签
+ * 文件被删掉（废纸篓 / 永久删除 / 被外部删除）→ 关标签
+ *
+ * 传 flush: false 是**必须的**：文件已经不在了，这时候落盘会把它又写回来。
  */
 export function closeTabByPath(path: string): void {
   const tab = tabs.list.find((t) => t.path === path);
   if (tab) {
-    closeTab(tab.id);
+    void closeTab(tab.id, { flush: false });
   }
 }
 
