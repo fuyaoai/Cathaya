@@ -29,6 +29,8 @@ export type FlatRow = {
   linkBroken?: boolean;
   /** 展开时发现环（目标已在祖先链里）——这一行不展开，标 🔁 */
   linkLoop?: boolean;
+  /** Finder 替身文件（只识别不解析，标「替身」） */
+  isAlias?: boolean;
 };
 
 // 只显示我们能打开的文本文件，其余（图片、zip…）先不列，避免噪音
@@ -107,9 +109,10 @@ function walk(
   }
 
   for (const entry of listing.entries) {
-    // symlink 一律显示（断链的、指向非文本的也要让用户看到并标记——它存在于
-    // 文件系统里，藏起来会让人以为文件丢了）；普通文件才按可打开扩展名过滤。
-    if (!entry.is_dir && !isShownFile(entry) && !entry.is_symlink) continue;
+    // symlink 和替身一律显示（断链的、指向非文本的、替身文件都要让用户看到
+    // 并标记——它们存在于文件系统里，藏起来会让人以为文件丢了）；
+    // 普通文件才按可打开扩展名过滤。
+    if (!entry.is_dir && !isShownFile(entry) && !entry.is_symlink && !entry.is_alias) continue;
 
     const row: FlatRow = {
       path: entry.path,
@@ -120,6 +123,7 @@ function walk(
       isSymlink: entry.is_symlink,
       linkTarget: entry.link_target,
       linkBroken: entry.link_broken,
+      isAlias: entry.is_alias,
     };
     rows.push(row);
 

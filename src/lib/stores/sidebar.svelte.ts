@@ -25,6 +25,8 @@ export type DirEntry = {
   link_target: string | null;
   /** 链接是否断链（目标不存在） */
   link_broken: boolean;
+  /** 是否 Finder 替身文件（.alias 扩展名或 Apple alias 内容签名；只识别不解析） */
+  is_alias: boolean;
 };
 
 export type DirListing = {
