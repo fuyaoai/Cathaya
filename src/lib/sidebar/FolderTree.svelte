@@ -42,6 +42,7 @@
   import ContextMenu from "./ContextMenu.svelte";
   import InlineInput from "./InlineInput.svelte";
   import VirtualList from "./VirtualList.svelte";
+  import Icon from "../ui/Icon.svelte";
   import { SEP, type MenuItem } from "./menu";
   import { useFlatFolders, insertCreatingRow, SHOWN_EXT } from "./flattenTree.svelte";
   import { foldersBulkMenu } from "./BulkMenu";
@@ -237,7 +238,10 @@
     } else {
       toggleSelect("folders", path, cmd);
     }
-    void toggleExpanded(path);
+    // ⌘/⇧ 点击是"多选"，别顺手把目录也展开了（Finder 里 ⌘ 点文件夹只选中）
+    if (!cmd && !e.shiftKey) {
+      void toggleExpanded(path);
+    }
   }
 
   function onFileClick(e: MouseEvent, path: string) {
@@ -248,7 +252,10 @@
     } else {
       toggleSelect("folders", path, cmd);
     }
-    void openFileInTab(path);
+    // ⌘/⇧ 点击是"多选"，别把文件也开了——选中态和打开是两回事
+    if (!cmd && !e.shiftKey) {
+      void openFileInTab(path);
+    }
   }
 
   // ⌘A 全选由 Sidebar 统一处理（避免两处监听器冲突）
@@ -280,13 +287,23 @@
             />
           {/if}
           <span class="chevron placeholder">·</span>
-          <span class="icon">{creating?.type === "dir" ? "📁" : "📄"}</span>
+          <span class="icon"><Icon name={creating?.type === "dir" ? "folder" : "document"} size={13} /></span>
           <InlineInput
             placeholder={creating?.type === "dir" ? "文件夹名" : "文件名（默认 .md）"}
             selectStem={false}
             onCommit={(v) => void commitCreate(v)}
             onCancel={() => (creating = null)}
           />
+        </div>
+      {:else if item.path.startsWith("__error__@")}
+        <div
+          class="entry error-row"
+          style="padding-left: calc(0.4rem + {indent}rem);"
+          title={item.error}
+        >
+          <span class="chevron placeholder">·</span>
+          <Icon name="warning" size={12} />
+          <span class="name">{item.name}</span>
         </div>
       {:else if item.isTopLevel}
         {#if renaming === item.path}
@@ -302,7 +319,7 @@
                 }}
               />
             {/if}
-            <span class="icon">📁</span>
+            <span class="icon"><Icon name="folder" size={13} /></span>
             <InlineInput
               initialValue={baseName(item.path)}
               selectStem={false}
@@ -340,7 +357,7 @@
                 }}
               />
             {/if}
-            <span class="icon">📁</span>
+            <span class="icon"><Icon name="folder" size={13} /></span>
             <span class="root-name">{baseName(item.path)}</span>
           </button>
         {/if}
@@ -359,7 +376,7 @@
               />
             {/if}
             <span class="chevron placeholder">·</span>
-            <span class="icon">📁</span>
+            <span class="icon"><Icon name="folder" size={13} /></span>
             <InlineInput
               initialValue={item.name}
               selectStem={false}
@@ -397,8 +414,10 @@
                 }}
               />
             {/if}
-            <span class="chevron">{isExpanded ? "▾" : "▸"}</span>
-            <span class="icon">📁</span>
+            <span class="chevron">
+              <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={11} />
+            </span>
+            <span class="icon"><Icon name="folder" size={13} /></span>
             <span class="name">{item.name}</span>
           </button>
         {/if}
@@ -531,8 +550,20 @@
   }
 
   .entry.renaming,
-  .entry.creating {
+  .entry.creating,
+  .entry.error-row {
     cursor: default;
+  }
+
+  .entry.error-row {
+    color: var(--cathaya-muted);
+    font-style: italic;
+    opacity: 0.85;
+    gap: 0.3rem;
+  }
+
+  .entry.error-row:hover {
+    background: none;
   }
 
   .entry:not(.renaming):not(.creating):hover {

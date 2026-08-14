@@ -6,8 +6,10 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { sidebar, listDir, type DirEntry } from "../stores/sidebar.svelte";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { sidebar, listDir, addFolder, type DirEntry } from "../stores/sidebar.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
+  import Icon from "../ui/Icon.svelte";
 
   let {
     visible = false,
@@ -91,6 +93,14 @@
     }
   }
 
+  // 分页：文件匹配和内容匹配各有一个显示上限，结果触底后出现「显示更多」。
+  // 内容搜索的 limit 走 contentLimit（后端支持 limit 参数，返回即截断）；
+  // 文件匹配是全量算完再 slice，所以 fileLimit 只影响显示。
+  let fileLimit = $state(30);
+  let contentLimit = $state(30);
+  // 加载更多时 +1，让内容搜索的 $effect 重新跑一遍（effect 依赖它）
+  let moreTick = $state(0);
+
   // 内容搜索：query 变化时防抖调用后端。
   // 竞态保护：invoke 是异步的，快速改关键词时旧请求可能比新请求后返回，
   // 不拦的话旧结果会覆盖新结果（跟 cathaya.svelte 的 loadGeneration 同理）。
@@ -105,6 +115,7 @@
     searchSeq++; // 让在飞的旧请求作废
   });
   $effect(() => {
+    void moreTick; // 加载更多时重跑
     const q = query.trim();
     if (searchTimeout) clearTimeout(searchTimeout);
     if (!q) {
@@ -120,7 +131,7 @@
         const results = await invoke<ContentResult[]>("search_content", {
           folders: sidebar.folders,
           query: q,
-          limit: 30,
+          limit: contentLimit,
         });
         if (mySeq !== searchSeq) return;
         contentResults = results;
@@ -131,6 +142,26 @@
       if (mySeq === searchSeq) contentLoading = false;
     }, 300);
   });
+
+  // 空态：搜索面板里直接导入文件夹，不用关掉面板回侧边栏
+  async function pickAndAddFolder() {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: "选择文件夹",
+    });
+    if (typeof selected === "string") {
+      await addFolder(selected);
+      loadAllFiles();
+    }
+  }
+
+  // 「显示更多」按钮的出现条件：任一组的显示数已经触顶，且后面可能还有
+  function loadMore() {
+    fileLimit += 20;
+    contentLimit += 20;
+    moreTick++;
+  }
 
   // fuzzy 匹配
   function fuzzyScore(text: string, query: string): number {
@@ -170,13 +201,19 @@
 
   // 文件名匹配结果
   let fileMatches = $derived.by(() => {
-    if (!query.trim()) return allFiles.slice(0, 30);
+    if (!query.trim()) return allFiles.slice(0, fileLimit);
     return allFiles
       .map((f) => ({ ...f, score: fuzzyScore(f.name, query) }))
       .filter((f) => f.score >= 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 20);
+      .slice(0, fileLimit);
   });
+
+  // 还有更多可加载：文件侧显示数触顶且全量还有，或内容侧触顶（后端截断）
+  let hasMore = $derived(
+    (fileMatches.length >= fileLimit && allFiles.length > fileLimit) ||
+      contentResults.length >= contentLimit,
+  );
 
   // 内容匹配：按文件去重，只取每个文件的第一条匹配
   let contentMatchesByFile = $derived(() => {
@@ -325,7 +362,7 @@
       tabindex="-1"
     >
       <div class="search-bar">
-        <span class="search-icon">🔍</span>
+        <span class="search-icon"><Icon name="search" size={14} /></span>
         <input
           bind:this={inputEl}
           bind:value={query}
@@ -340,15 +377,18 @@
         {#if loading}
           <div class="status">加载中…</div>
         {:else if fileMatches.length === 0 && contentMatchesByFile.length === 0}
-          <div class="status">
-            {#if allFiles.length === 0}
-              请先在侧边栏添加文件夹
-            {:else if contentLoading}
-              搜索中…
-            {:else}
-              没有匹配的文件
-            {/if}
-          </div>
+          {#if allFiles.length === 0}
+            <div class="empty-action">
+              <p class="status">还没有可搜索的文件夹</p>
+              <button class="empty-btn" onclick={() => void pickAndAddFolder()}>
+                导入文件夹…
+              </button>
+            </div>
+          {:else if contentLoading}
+            <div class="status">搜索中…</div>
+          {:else}
+            <div class="status">没有匹配的文件</div>
+          {/if}
         {:else}
           <!-- 文件名匹配 -->
           {#if fileMatches.length > 0}
@@ -389,6 +429,9 @@
                 </button>
               {/each}
             </div>
+          {/if}
+          {#if hasMore}
+            <button class="load-more" onclick={loadMore}>显示更多结果</button>
           {/if}
         {/if}
       </div>
@@ -472,6 +515,49 @@
     text-align: center;
     color: var(--cathaya-muted);
     font-size: 0.85rem;
+  }
+
+  .empty-action {
+    padding: 1.5rem 1rem;
+    text-align: center;
+  }
+
+  .empty-action .status {
+    padding: 0 0 0.8rem;
+  }
+
+  .empty-btn {
+    padding: 0.35rem 1rem;
+    background: transparent;
+    border: 1px solid var(--cathaya-accent);
+    color: var(--cathaya-accent);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+
+  .empty-btn:hover {
+    background: var(--cathaya-accent);
+    color: white;
+  }
+
+  .load-more {
+    display: block;
+    margin: 0.4rem auto 0.6rem;
+    padding: 0.3rem 1.2rem;
+    background: transparent;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+  }
+
+  .load-more:hover {
+    background: var(--cathaya-border);
+    color: var(--cathaya-fg);
   }
 
   .result-group {

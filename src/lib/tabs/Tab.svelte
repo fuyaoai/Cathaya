@@ -5,6 +5,7 @@
 <script lang="ts">
   import type { Tab } from "../stores/tabs.svelte";
   import { closeTab, activateTab } from "../stores/tabs.svelte";
+  import Icon from "../ui/Icon.svelte";
 
   let {
     tab,
@@ -52,7 +53,9 @@
   }}
   title={tab.path || "未命名"}
 >
-  <span class="icon">{tab.path ? "📄" : "✏️"}</span>
+  <span class="icon">
+    <Icon name={tab.path ? "document" : "pencil"} size={13} />
+  </span>
   <span class="title">{tab.title}</span>
   {#if tab.dirty}
     <span class="dirty-dot" title="未保存">●</span>

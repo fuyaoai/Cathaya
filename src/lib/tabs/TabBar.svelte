@@ -79,10 +79,36 @@
   function handleDragEnd() {
     dragState = { fromIndex: null, overIndex: null };
   }
+
+  /**
+   * macOS 滚轮默认不滚横向列表：把纵向滚动量转成横向。
+   *
+   * 为什么是 action 而不是 onwheel：Svelte 5 移除了事件修饰符（只剩 |capture），
+   * 而 Svelte 对 wheel 事件默认走 passive 监听——passive 下 preventDefault 无效，
+   * 滚动会同时触发页面纵向滚动。action 里手动 addEventListener 带
+   * `{ passive: false }`，才能既滚标签栏又拦住页面滚动。
+   */
+  function horizontalWheel(node: HTMLElement) {
+    function onWheel(e: WheelEvent) {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        node.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    }
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return {
+      destroy() {
+        node.removeEventListener("wheel", onWheel);
+      },
+    };
+  }
 </script>
 
 <div class="tab-bar">
-  <div class="tabs-scroll">
+  <div
+    class="tabs-scroll"
+    use:horizontalWheel
+  >
     {#each tabs.list as tab, i (tab.id)}
       <div
         class="tab-wrap"

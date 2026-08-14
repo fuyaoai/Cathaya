@@ -12,6 +12,8 @@ export type FlatRow = {
   isDir: boolean;
   depth: number;
   isTopLevel: boolean;
+  /** 加载失败的目录：这一行是错误占位（path 以 __error__@ 开头） */
+  error?: string;
 };
 
 // 只显示我们能打开的文本文件，其余（图片、zip…）先不列，避免噪音
@@ -68,7 +70,19 @@ function walk(parentPath: string, depth: number, rows: FlatRow[]): void {
 
   const listing = sidebar.dirListings.get(parentPath);
   if (!listing) return; // 还没加载
-  if (listing.error) return;
+  if (listing.error) {
+    // 加载失败的目录不能当"空目录"静默处理——用户会以为里面真没东西。
+    // 拉一行错误占位，让 UI 能显示「无法读取此文件夹」。
+    rows.push({
+      path: `__error__@${parentPath}`,
+      name: "无法读取此文件夹",
+      isDir: false,
+      depth,
+      isTopLevel: false,
+      error: listing.error,
+    });
+    return;
+  }
 
   for (const entry of listing.entries) {
     if (!entry.is_dir && !isShownFile(entry)) continue;
