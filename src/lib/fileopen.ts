@@ -19,7 +19,7 @@ import { addFolder } from "./stores/sidebar.svelte";
 
 const OPEN_FILES_EVENT = "cathaya://open-files";
 
-const SUPPORTED_EXT = ["md", "markdown", "mdx", "txt", "text"];
+const SUPPORTED_EXT = ["md", "markdown", "mdx", "txt", "text", "html", "htm"];
 
 function isSupportedFile(path: string): boolean {
   const dot = path.lastIndexOf(".");

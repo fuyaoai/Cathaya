@@ -26,6 +26,10 @@
       }
     ],
     "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      },
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'",
       "capabilities": ["default"]
     }
@@ -61,6 +65,15 @@
         "rank": "Alternate",
         "contentTypes": ["public.plain-text"],
         "mimeType": "text/plain"
+      },
+      {
+        "ext": ["html", "htm"],
+        "name": "HTML Document",
+        "description": "HTML 文档（只读渲染）",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["public.html"],
+        "mimeType": "text/html"
       }
     ],
     "macOS": {
