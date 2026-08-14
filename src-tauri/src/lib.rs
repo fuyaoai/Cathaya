@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -71,6 +72,14 @@ impl Default for WatcherStateInner {
 }
 
 pub type WatcherState = WatcherStateInner;
+
+/// 已导入文件夹的递归监听器（一个 watcher watch 多个顶层目录）。
+#[derive(Default)]
+pub struct DirWatcherStateInner {
+    pub watcher: Mutex<Option<notify::RecommendedWatcher>>,
+}
+
+pub type DirWatcherState = DirWatcherStateInner;
 
 // 「等着被打开的文件」队列。
 //
@@ -240,6 +249,83 @@ where
     watcher
         .watch(&path, RecursiveMode::NonRecursive)
         .map_err(|e| format!("Failed to watch {}: {}", path.display(), e))?;
+
+    std::thread::sleep(Duration::from_millis(50));
+    Ok(watcher)
+}
+
+// ===== 目录监听（PRD §5.2：Finder 改动 → 侧边栏自动刷新） =====
+
+/// 目录变化事件：`path` 是变化的文件/目录路径，`kind` 是 create/remove/rename。
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DirChangedEvent {
+    pub path: String,
+    pub kind: String,
+}
+
+/// 忽略的目录段（PRD §3.1.4 排除规则）：
+/// 这些目录的内容变化不该触发侧边栏刷新——`.git` 每次 commit 都炸一堆事件，
+/// `node_modules` / `.obsidian` 是第三方托管目录，刷新了也没意义。
+pub const IGNORED_DIR_SEGMENTS: [&str; 4] = [".git", "node_modules", ".obsidian", ".Trash"];
+
+/// 事件要不要跳过：.tmp 临时文件 + 命中排除段的路径。
+pub fn should_skip_dir_event(path: &Path) -> bool {
+    if path.extension().and_then(|e| e.to_str()) == Some("tmp") {
+        return true;
+    }
+    for comp in path.components() {
+        if let std::path::Component::Normal(name) = comp {
+            let s = name.to_string_lossy();
+            if IGNORED_DIR_SEGMENTS.contains(&s.as_ref()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 递归监听一组顶层文件夹，任何相关事件回调 `on_change`。
+///
+/// 和 create_watcher（单文件监听）的分工：
+///   - create_watcher 盯**一个文件**，给外部修改检测用（NonRecursive）
+///   - create_dir_watcher 盯**一组文件夹**（递归），给侧边栏/搜索刷新用
+///
+/// 过滤规则：
+///   - 只报 Create / Remove / Modify(Name)（rename）——文件**内容**改了不报
+///     （树只显示名字，内容变化不影响列表；避免 git 频繁写盘刷屏）
+///   - 排除 .tmp 和 IGNORED_DIR_SEGMENTS
+pub fn create_dir_watcher<F>(
+    paths: &[String],
+    on_change: F,
+) -> Result<notify::RecommendedWatcher, String>
+where
+    F: Fn(DirChangedEvent) + Send + 'static,
+{
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let Ok(event) = res else { return };
+        let relevant = matches!(
+            event.kind,
+            EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+        );
+        if !relevant {
+            return;
+        }
+        for p in &event.paths {
+            if should_skip_dir_event(p) {
+                continue;
+            }
+            on_change(DirChangedEvent {
+                path: p.to_string_lossy().to_string(),
+                kind: "dir-changed".to_string(),
+            });
+        }
+    })
+    .map_err(|e| format!("Failed to create dir watcher: {}", e))?;
+
+    for p in paths {
+        // 单个路径 watch 失败（不存在/权限）就跳过，不拖垮整个监听
+        let _ = watcher.watch(Path::new(p), RecursiveMode::Recursive);
+    }
 
     std::thread::sleep(Duration::from_millis(50));
     Ok(watcher)
@@ -936,5 +1022,52 @@ mod tests {
             hits2.iter().any(|h| h.name == "shallow.md"),
             "浅层文件应该能搜到，搜索功能被深度上限误伤了"
         );
+    }
+
+    /// 目录监听器：在监听目录里新建文件必须收到事件（递归）。
+    ///
+    /// 修的是 PRD §5.2：Finder 里新建/删除文件，侧边栏不刷新。
+    /// 跑在子线程 + recv_timeout——FSEvents 有延迟且会合并，给足 3 秒。
+    /// 这个测试在 macOS 上稳定（现有单文件 watcher 测试同款模式）。
+    #[test]
+    fn dir_watcher_fires_on_create() {
+        let d = TmpDir::new("dir-watch");
+        let root = d.0.clone();
+        fs::create_dir(root.join("sub")).unwrap();
+
+        let root_s = root.to_string_lossy().to_string();
+        let (tx, rx) = std::sync::mpsc::channel::<DirChangedEvent>();
+        let _watcher = create_dir_watcher(&[root_s], move |ev| {
+            let _ = tx.send(ev);
+        })
+        .unwrap();
+
+        // 在子目录里新建一个文件——递归监听应该能收到
+        fs::write(root.join("sub/新文件.md"), "hi").unwrap();
+
+        let ev = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("目录监听没收到新建文件事件——递归监听失效了");
+        assert!(
+            ev.path.contains("新文件.md"),
+            "事件路径不对：{}",
+            ev.path
+        );
+
+        // 反向验证：删除也必须有事件（不测了，同一条链路）
+        let _ = ev;
+    }
+
+    /// 排除过滤：.tmp、.git、node_modules 等噪音不该触发刷新。
+    #[test]
+    fn dir_watcher_skips_noise_paths() {
+        assert!(should_skip_dir_event(Path::new("/a/b/note.md.tmp")));
+        assert!(should_skip_dir_event(Path::new("/proj/.git/HEAD")));
+        assert!(should_skip_dir_event(Path::new("/proj/node_modules/pkg/index.js")));
+        assert!(should_skip_dir_event(Path::new("/proj/.obsidian/workspace.json")));
+        assert!(!should_skip_dir_event(Path::new("/proj/note.md")));
+        assert!(!should_skip_dir_event(Path::new("/proj/我的笔记/目录.md")));
+        // 文件名本身以 . 开头（如 .gitignore）不算噪音段
+        assert!(!should_skip_dir_event(Path::new("/proj/.gitignore")));
     }
 }
