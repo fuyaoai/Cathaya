@@ -30,6 +30,7 @@ function entry(name: string, path: string, opts: Partial<DirEntry> = {}): DirEnt
     is_symlink: false,
     link_target: null,
     link_broken: false,
+    is_alias: false,
     ...opts,
   };
 }
@@ -262,6 +263,28 @@ describe("useFlatFolders", () => {
     expect(linkRow?.isSymlink).toBe(true);
     expect(linkRow?.linkLoop).toBeUndefined(); // 不是环，只是不跟随
     expect(linkRow?.linkBroken).toBeFalsy();
+  });
+
+  it("Finder 替身文件放行显示并带 isAlias 标记（普通非文本仍过滤）", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        entry("目标 替身.alias", "/proj/目标 替身.alias", { is_alias: true }),
+        entry("普通.png", "/proj/普通.png", { extension: "png" }),
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    const alias = rows.find((r) => r.path === "/proj/目标 替身.alias");
+    expect(alias).toBeDefined();
+    expect(alias?.isAlias).toBe(true);
+    // 替身不是符号链接
+    expect(alias?.isSymlink).toBeFalsy();
+    // 普通 png 还是被过滤（只有替身放行）
+    expect(rows.find((r) => r.path === "/proj/普通.png")).toBeUndefined();
   });
 });
 

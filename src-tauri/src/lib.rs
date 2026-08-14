@@ -18,7 +18,7 @@
 // lib.rs 放数据结构 + 工具函数
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -56,6 +56,9 @@ pub struct DirEntry {
     pub link_target: Option<String>,
     /// 链接是否断链（目标不存在）
     pub link_broken: bool,
+    /// 是否 Finder 替身文件（.alias 扩展名或 Apple alias 内容签名）。
+    /// 替身是**普通文件**不是符号链接，目前只识别不解析。
+    pub is_alias: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -337,6 +340,38 @@ where
     Ok(watcher)
 }
 
+/// Finder 替身文件检测（PRD §3.1.3-A ⑤）。
+///
+/// 替身是**普通文件**（Apple 私有格式），不是符号链接，所以 symlink 检测
+/// 抓不到它。两种识别方式：
+///   1. 扩展名 `.alias`（Finder 制作替身最常见的命名）
+///   2. 内容签名：经典 Carbon alias 文件头 4 字节全 0 + 偏移 8 处 'alis'
+///      （0x616C6973）。bookmark 格式（macOS 10.13+）没有固定签名，
+///      只能靠扩展名兜底。
+///
+/// 当前只识别**不解析**——解析替身拿到目标路径需要 Apple 私有格式的
+/// 完整实现（bookmark API 调研），属于后续工作。识别出来是为了让替身
+/// 在树里**可见**（带标记），不至于被扩展名过滤静默吞掉、用户以为丢了。
+pub fn looks_like_alias(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("alias"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    // 内容签名：只读 16 字节，很便宜
+    if let Ok(mut f) = fs::File::open(path) {
+        let mut buf = [0u8; 16];
+        if f.read_exact(&mut buf).is_ok() && &buf[0..4] == [0, 0, 0, 0] && &buf[8..12] == b"alis"
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn list_dir_inner(path: &str) -> DirListing {
     let p = Path::new(path);
     let mut entries = Vec::new();
@@ -406,6 +441,9 @@ pub fn list_dir_inner(path: &str) -> DirListing {
                     None
                 };
 
+                // Finder 替身检测（只对普通文件；符号链接不是替身）
+                let is_alias = !is_dir && !is_symlink && looks_like_alias(&entry_path);
+
                 entries.push(DirEntry {
                     name,
                     path: entry_path_str,
@@ -416,6 +454,7 @@ pub fn list_dir_inner(path: &str) -> DirListing {
                     is_symlink,
                     link_target,
                     link_broken,
+                    is_alias,
                 });
             }
             // 排序：文件夹在前，文件在后，各自按名称
@@ -964,6 +1003,34 @@ mod tests {
         // 普通条目不是链接
         assert!(!by_name("真实目录").is_symlink);
         assert!(!by_name("真实文件.md").is_symlink);
+    }
+
+    /// Finder 替身检测：.alias 扩展名 + 经典 alias 内容签名都认。
+    #[test]
+    fn list_dir_marks_finder_aliases() {
+        let d = TmpDir::new("alias");
+        // 普通文件：不是替身
+        fs::write(d.join("note.md"), "hello").unwrap();
+        // .alias 扩展名：命中扩展名规则
+        fs::write(d.join("目标 替身.alias"), "not-really-alias").unwrap();
+        // 无扩展名 + 经典 alias 内容签名（前 4 字节 0，偏移 8 处 'alis'）
+        let mut data = vec![0u8; 16];
+        data[8..12].copy_from_slice(b"alis");
+        fs::write(d.join("签名替身"), &data).unwrap();
+
+        // 纯函数直接测
+        assert!(looks_like_alias(&d.join("目标 替身.alias")));
+        assert!(looks_like_alias(&d.join("签名替身")));
+        assert!(!looks_like_alias(&d.join("note.md")));
+
+        // list_dir 集成：替身被标出来，普通文件不标
+        let listing = list_dir_inner(&d.0.to_string_lossy());
+        let by_name = |n: &str| listing.entries.iter().find(|e| e.name == n).unwrap();
+        assert!(by_name("目标 替身.alias").is_alias);
+        assert!(by_name("签名替身").is_alias);
+        assert!(!by_name("note.md").is_alias);
+        // 替身不是符号链接（它是普通文件）
+        assert!(!by_name("目标 替身.alias").is_symlink);
     }
 
     /// 这个测试钉住两件事，都是 2026-08-07 实测出来的：

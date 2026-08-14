@@ -268,7 +268,7 @@
 </script>
 
 {#snippet linkMark(item: FlatRow)}
-  <!-- 符号链接状态标记（PRD §3.1.3-A ⑤）：🔗 链接 / 🔁 循环 / ⛓️ 断链 -->
+  <!-- 符号链接状态标记（PRD §3.1.3-A ⑤）：🔗 链接 / 🔁 循环 / ⛓️ 断链 / 替身 -->
   {#if item.linkLoop}
     <span class="link-mark loop" title="循环链接：目标指向它的某个祖先目录">
       🔁
@@ -283,6 +283,10 @@
       title={item.linkTarget ? `链接到 ${item.linkTarget}` : "符号链接"}
     >
       <Icon name="link" size={10} />
+    </span>
+  {:else if item.isAlias}
+    <span class="link-mark alias" title="Finder 替身：Cathaya 暂不支持解析，无法打开">
+      替身
     </span>
   {/if}
 {/snippet}
@@ -478,6 +482,11 @@
                 checkboxToggle("folders", item.path);
                 return;
               }
+              if (item.isAlias) {
+                // Finder 替身：只识别不解析，拦下来别当文本打开（会乱码）
+                showToast("Finder 替身文件：暂不支持解析，无法打开");
+                return;
+              }
               onFileClick(e, item.path);
             }}
             oncontextmenu={(e) => fileMenu(e, item.path)}
@@ -663,6 +672,17 @@
   .link-mark.broken {
     color: var(--cathaya-muted);
     opacity: 0.7;
+  }
+
+  /* Finder 替身：徽标样式，明确告诉用户"这是个还没法打开的替身" */
+  .link-mark.alias {
+    color: var(--cathaya-muted);
+    opacity: 0.85;
+    font-size: 0.68em;
+    font-style: italic;
+    background: var(--cathaya-border);
+    border-radius: 3px;
+    padding: 0.05em 0.35em;
   }
 
   /* 断链/循环的整行置灰或标橙 */
