@@ -80,7 +80,9 @@
         } else if (
           entry.extension === "md" ||
           entry.extension === "markdown" ||
-          entry.extension === "mdx"
+          entry.extension === "mdx" ||
+          entry.extension === "html" ||
+          entry.extension === "htm"
         ) {
           out.push({
             name: entry.name,

@@ -5,6 +5,7 @@
   import { onMount, onDestroy } from "svelte";
 
   import TiptapEditor from "./lib/editor/TiptapEditor.svelte";
+  import HtmlViewer from "./lib/editor/HtmlViewer.svelte";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TabBar from "./lib/tabs/TabBar.svelte";
   import QuickOpen from "./lib/search/QuickOpen.svelte";
@@ -57,11 +58,18 @@
   // 当前激活标签
   let activeTab = $derived(getActiveTab());
 
+  // HTML 文件走只读渲染（HtmlViewer），其他走 Markdown 编辑器
+  let isHtmlFile = $derived(activeTab?.path ? /\.html?$/i.test(activeTab.path) : false);
+
   // 顶栏"打开 .md"按钮
   async function pickAndOpenFile() {
     const selected = await open({
       multiple: false,
-      filters: [{ name: "Markdown", extensions: ["md", "markdown", "mdx"] }],
+      filters: [
+        { name: "Markdown", extensions: ["md", "markdown", "mdx"] },
+        { name: "HTML", extensions: ["html", "htm"] },
+        { name: "纯文本", extensions: ["txt", "text"] },
+      ],
     });
     if (typeof selected === "string") {
       openFileInTab(selected);
@@ -379,7 +387,11 @@
 
     <section class="cathaya-content">
       {#if activeTab && activeTab.path}
-        <TiptapEditor />
+        {#if isHtmlFile}
+          <HtmlViewer />
+        {:else}
+          <TiptapEditor />
+        {/if}
       {:else if activeTab && !activeTab.path}
         <!-- 空白标签 -->
         <div class="welcome">
