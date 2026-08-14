@@ -15,12 +15,26 @@ import {
 export const currentFile = $state<{
   path: string | null;
   content: string; // 磁盘上的原始内容
-  dirty: string | null; // 用户当前编辑的内容（null = 没改动）
+  /**
+   * 最近一次序列化的用户内容（null = 内容和磁盘一致）。
+   *
+   * 注意：这个字段**不一定是最新**——编辑器为了性能把序列化从"每键"
+   * 改成了防抖（300ms）。保存/比对之前必须通过 serializeFlusher 强制
+   * 序列化一次（见 saveFile），"现在有没有未保存改动"请用 dirtyState。
+   */
+  dirty: string | null;
+  /**
+   * 实时脏标志（O(1)）：编辑器有未保存改动就为 true，包括还在防抖
+   * 窗口里、尚未序列化成字符串的那几键。外部修改检测靠它判断"本地
+   * 有没有改动"，不能拿 dirty（可能过期）判断。
+   */
+  dirtyState: boolean;
   revision: number; // 每次「内容来自磁盘」就 +1，编辑器靠它判断要不要重灌
 }>({
   path: null,
   content: "",
   dirty: null,
+  dirtyState: false,
   revision: 0,
 });
 
@@ -50,6 +64,26 @@ export const charCount = $state({ words: 0, chars: 0 });
 let unlistenFileChanged: UnlistenFn | null = null;
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const AUTOSAVE_DELAY = 1500; // 1.5s
+
+/**
+ * 大文档阈值（PRD §8.1）：超过这个字符数进入「大文档模式」——
+ * 编辑器重建为精简扩展（关语法高亮 + Typography），只保留基础渲染。
+ * 量级：5 万汉字 ≈ 150KB UTF-8。
+ */
+export const LARGE_DOC_THRESHOLD = 50000;
+
+/**
+ * 编辑器注册的"强制序列化"钩子：返回编辑器当前内容（markdown 字符串）。
+ *
+ * 为什么需要它：序列化从每键改成了防抖，currentFile.dirty 在用户连续
+ * 打字时是过期的。保存（⌘S / 自动保存 / 关窗落盘）必须拿到**最新**内容，
+ * 所以 saveFile 前先调这个钩子让编辑器立即序列化一次。
+ * 注册方向：TiptapEditor → cathaya，和 tabs 的 registerSaveFlusher 同理。
+ */
+let serializeFlusher: (() => string | null) | null = null;
+export function registerSerializeFlusher(fn: () => string | null): void {
+  serializeFlusher = fn;
+}
 
 /**
  * 「第几次切文件」的序号。每次 $effect 跑就 +1。
@@ -83,6 +117,7 @@ export function initFileSync(): void {
       currentFile.path = null;
       currentFile.content = "";
       currentFile.dirty = null;
+      currentFile.dirtyState = false;
       charCount.chars = 0;
       charCount.words = 0;
       externalChangeNotice.visible = false;
@@ -97,6 +132,7 @@ export function initFileSync(): void {
       currentFile.path = null;
       currentFile.content = "";
       currentFile.dirty = null;
+      currentFile.dirtyState = false;
       charCount.chars = 0;
       charCount.words = 0;
     }
@@ -137,6 +173,7 @@ async function loadFile(path: string, gen: number): Promise<void> {
     currentFile.path = result.path;
     currentFile.content = result.content;
     currentFile.dirty = null;
+    currentFile.dirtyState = false;
     currentFile.revision++;
     saveStatus.state = "idle";
     saveStatus.message = "";
@@ -197,7 +234,7 @@ async function handleFileChanged(payload: { path: string; kind: string }): Promi
   // 磁盘内容 == 我们以为落盘的内容 → 这就是我们自己写的，什么都不用做
   if (disk === currentFile.content) return;
 
-  if (currentFile.dirty === null) {
+  if (!currentFile.dirtyState) {
     // 本地没改动，直接跟上磁盘（内容已经读到了，不用再读一遍）
     currentFile.content = disk;
     currentFile.revision++;
@@ -232,18 +269,28 @@ function friendlySaveError(err: unknown): string {
 }
 
 export async function saveFile(): Promise<void> {
-  if (!currentFile.path || currentFile.dirty === null) return;
+  if (!currentFile.path) return;
+  if (!currentFile.dirtyState && currentFile.dirty === null) return;
 
   saveStatus.state = "saving";
   saveStatus.message = "正在保存…";
 
   try {
+    // 保存前强制序列化，拿编辑器**最新**内容——防抖窗口里刚敲的几键
+    // 还没进 currentFile.dirty，直接写 dirty 会丢字。
+    const latest = serializeFlusher ? serializeFlusher() : currentFile.dirty;
+    if (latest === null) {
+      saveStatus.state = "idle";
+      saveStatus.message = "";
+      return;
+    }
     await invoke("write_file", {
       path: currentFile.path,
-      content: currentFile.dirty,
+      content: latest,
     });
-    currentFile.content = currentFile.dirty;
+    currentFile.content = latest;
     currentFile.dirty = null;
+    currentFile.dirtyState = false;
     setTabDirty(currentFile.path, false);
     saveStatus.state = "saved";
     saveStatus.message = "已保存 ✓";
@@ -286,6 +333,7 @@ export async function reloadFromDisk(): Promise<void> {
     });
     currentFile.content = result.content;
     currentFile.dirty = null;
+    currentFile.dirtyState = false;
     currentFile.revision++;
     setTabDirty(currentFile.path, false);
     externalChangeNotice.visible = false;
@@ -300,7 +348,7 @@ export async function reloadFromDisk(): Promise<void> {
 
 export function keepLocalAndOverwriteDisk(): void {
   externalChangeNotice.visible = false;
-  if (currentFile.dirty !== null) {
+  if (currentFile.dirtyState) {
     triggerAutoSave(0);
   }
 }
@@ -309,7 +357,7 @@ export function keepLocalAndOverwriteDisk(): void {
 
 export function triggerAutoSave(delay: number = AUTOSAVE_DELAY): void {
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
-  if (currentFile.dirty === null) return;
+  if (!currentFile.dirtyState) return;
 
   if (delay <= 0) {
     saveFile();
@@ -331,14 +379,36 @@ export function updateCharCount(text: string): void {
   charCount.words = chineseChars + englishWords + numbers;
 }
 
-// 标记当前文件 dirty（编辑器 onUpdate 调用）
-export function markDirty(content: string): void {
+// ===== 编辑器脏状态（TiptapEditor 调用） =====
+
+/**
+ * 实时置脏（O(1)）：编辑器每次 onUpdate 调它，不序列化、不比内容。
+ * 只负责"有未保存改动"这个布尔事实，tab 的小圆点靠它点亮。
+ */
+export function markDirtyTick(): void {
   if (!currentFile.path) return;
+  if (!currentFile.dirtyState) {
+    currentFile.dirtyState = true;
+    setTabDirty(currentFile.path, true);
+  }
+}
+
+/**
+ * 序列化完成后提交内容（编辑器防抖调用，保存前也会被强制调用一次）。
+ *
+ * 和旧 markDirty 一样：内容回到磁盘版本时置回 null 并熄灭脏标志。
+ * 注意：这里**不**管 dirtyState 的置位（那是 markDirtyTick 的事），
+ * 只在"内容 == 磁盘内容"这种特殊情况下降级成不脏。
+ */
+export function commitSerialized(content: string): void {
+  if (!currentFile.path) return;
+  updateCharCount(content);
   if (content !== currentFile.content) {
     currentFile.dirty = content;
-    setTabDirty(currentFile.path, true);
   } else {
+    // 用户把内容改回了磁盘版本：dirty 字符串和脏标志一起清
     currentFile.dirty = null;
+    currentFile.dirtyState = false;
     setTabDirty(currentFile.path, false);
   }
 }
