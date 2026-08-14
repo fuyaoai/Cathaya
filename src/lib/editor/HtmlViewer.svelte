@@ -1,16 +1,18 @@
 <!--
-  HtmlViewer.svelte — 只读渲染 .html / .htm 文件（方案 B）
-  
-  - 读文件内容 → iframe srcdoc 渲染出网页效果（标题/列表/表格/图片）
-  - sandbox（不带 allow-scripts）：本地 HTML 里的脚本**不执行**——网页里
-    如果有恶意 JS 也伤害不到 Cathaya（也读不了本地文件）
-  - 只读：不进入 Markdown 编辑器、不自动保存、不标记 dirty，**绝不碰文件**
+  HtmlViewer.svelte — 只读渲染 .html / .htm 文件
+
+  - 读文件内容 → iframe srcdoc 渲染出网页效果
+  - 交互：设置里「允许 HTML 脚本」开（默认）→ iframe 带 allow-scripts，
+    动态网页/可点击交互可用；关 → 完全禁脚本（纯静态，最安全）
+  - 网络防护始终在：CSP connect-src 只放行本机 IPC，HTML 里的 JS
+    发不出外网请求，也读不了本地文件（asset 读取被 CSP 挡）
   - 相对路径图片重写为 asset:// 协议（见 htmlRewriter.ts）
   - 跟随 currentFile.revision：外部修改会自动重载
 -->
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { currentFile } from "../stores/cathaya.svelte";
+  import { settings } from "../stores/settings.svelte";
   import { rewriteHtmlAssets } from "./htmlRewriter";
 
   let html = $state("");
@@ -47,13 +49,15 @@
     <p>打开失败：{error}</p>
   </div>
 {:else}
-  <!-- srcdoc 渲染：内容来自本地文件；sandbox 禁脚本，只读安全 -->
-  <iframe
-    class="html-frame"
-    sandbox=""
-    srcdoc={html}
-    title="HTML 预览（只读）"
-  ></iframe>
+  <!-- {#key}：sandbox 属性变化不会让已加载文档重新授权，设置切换时强制重建 -->
+  {#key settings.allowHtmlScripts}
+    <iframe
+      class="html-frame"
+      sandbox={settings.allowHtmlScripts ? "allow-scripts" : ""}
+      srcdoc={html}
+      title="HTML 预览"
+    ></iframe>
+  {/key}
 {/if}
 
 <style>
