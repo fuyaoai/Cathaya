@@ -22,6 +22,12 @@ export type Settings = {
   useTabs: boolean;
   /** 跟随符号链接（PRD §3.1.3-A ⑤）。关掉 = 链接目录不展开 */
   followSymlinks: boolean;
+  /**
+   * 允许 HTML 文件里的脚本运行（动态网页/可点击交互）。
+   * 默认开——用户看的是自己本地的 HTML；关掉回到"完全静态 + 禁脚本"的安全模式。
+   * 注意：打开不受信任的 HTML 时建议关闭。
+   */
+  allowHtmlScripts: boolean;
 };
 
 const DEFAULTS: Settings = {
@@ -29,6 +35,7 @@ const DEFAULTS: Settings = {
   showFilePath: true,
   useTabs: true,
   followSymlinks: true,
+  allowHtmlScripts: true,
 };
 
 export const settings = $state<Settings>({ ...DEFAULTS });
@@ -41,6 +48,7 @@ export async function initSettings(): Promise<void> {
       settings.showFilePath = s.showFilePath ?? DEFAULTS.showFilePath;
       settings.useTabs = s.useTabs ?? DEFAULTS.useTabs;
       settings.followSymlinks = s.followSymlinks ?? DEFAULTS.followSymlinks;
+      settings.allowHtmlScripts = s.allowHtmlScripts ?? DEFAULTS.allowHtmlScripts;
     }
   } catch (e) {
     // 读不出来就用默认值，不该因为设置文件坏了就打不开 app
