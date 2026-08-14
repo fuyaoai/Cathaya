@@ -14,7 +14,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Settings = {
-  /** 顶栏左边的 🌲 Cathaya */
+  /** 顶栏左边的 🌲 标志 */
   showBrand: boolean;
   /** 顶栏中间的「当前文件名 + 所在目录」 */
   showFilePath: boolean;

@@ -35,7 +35,7 @@
         {
           key: "showBrand",
           label: "顶栏显示 Cathaya 标志",
-          desc: "左上角的 🌲 和 app 名字。",
+          desc: "左上角的 🌲 标志。",
           offHint: "关掉后顶栏只剩窗口按钮和右侧工具按钮，更沉浸。",
         },
         {
