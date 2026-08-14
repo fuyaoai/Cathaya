@@ -25,6 +25,14 @@ use std::time::Duration;
 
 use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
+
+/// 调试日志：只在 debug 构建输出（与 main.rs 的同名宏保持一致）。
+macro_rules! dprintln {
+    ($($arg:tt)*) => {
+        #[cfg(debug_assertions)]
+        { eprintln!($($arg)*); }
+    };
+}
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -323,6 +331,7 @@ where
             if should_skip_dir_event(p) {
                 continue;
             }
+            dprintln!("[DIRWATCH] event {:?} -> {}", event.kind, p.display());
             on_change(DirChangedEvent {
                 path: p.to_string_lossy().to_string(),
                 kind: "dir-changed".to_string(),
@@ -343,15 +352,16 @@ where
 /// Finder 替身文件检测（PRD §3.1.3-A ⑤）。
 ///
 /// 替身是**普通文件**（Apple 私有格式），不是符号链接，所以 symlink 检测
-/// 抓不到它。两种识别方式：
+/// 抓不到它。三种识别方式（按常见程度）：
 ///   1. 扩展名 `.alias`（Finder 制作替身最常见的命名）
-///   2. 内容签名：经典 Carbon alias 文件头 4 字节全 0 + 偏移 8 处 'alis'
-///      （0x616C6973）。bookmark 格式（macOS 10.13+）没有固定签名，
-///      只能靠扩展名兜底。
+///   2. 内容签名 `book`：新版（macOS 10.13+）Finder 替身是 CFURL bookmark
+///      格式，文件以 ASCII "book" 开头（实测 hexdump 确认）
+///   3. 内容签名：经典 Carbon alias 文件头 4 字节全 0 + 偏移 8 处 'alis'
+///      （0x616C6973）
 ///
-/// 当前只识别**不解析**——解析替身拿到目标路径需要 Apple 私有格式的
-/// 完整实现（bookmark API 调研），属于后续工作。识别出来是为了让替身
-/// 在树里**可见**（带标记），不至于被扩展名过滤静默吞掉、用户以为丢了。
+/// 当前只识别**不解析**——解析替身拿到目标路径需要 CoreFoundation 的
+/// bookmark API，属于后续工作。识别出来是为了让替身在树里**可见**（带标记），
+/// 不至于被扩展名过滤静默吞掉、用户以为丢了。
 pub fn looks_like_alias(path: &Path) -> bool {
     if path
         .extension()
@@ -364,9 +374,15 @@ pub fn looks_like_alias(path: &Path) -> bool {
     // 内容签名：只读 16 字节，很便宜
     if let Ok(mut f) = fs::File::open(path) {
         let mut buf = [0u8; 16];
-        if f.read_exact(&mut buf).is_ok() && &buf[0..4] == [0, 0, 0, 0] && &buf[8..12] == b"alis"
-        {
-            return true;
+        if f.read_exact(&mut buf).is_ok() {
+            // 新版 bookmark 替身：ASCII "book" 开头
+            if &buf[0..4] == b"book" {
+                return true;
+            }
+            // 经典 Carbon alias：前 4 字节全 0 + 偏移 8 处 'alis'
+            if &buf[0..4] == [0, 0, 0, 0] && &buf[8..12] == b"alis" {
+                return true;
+            }
         }
     }
     false
@@ -1005,7 +1021,7 @@ mod tests {
         assert!(!by_name("真实文件.md").is_symlink);
     }
 
-    /// Finder 替身检测：.alias 扩展名 + 经典 alias 内容签名都认。
+    /// Finder 替身检测：.alias 扩展名 + 经典 alias 签名 + bookmark 签名都认。
     #[test]
     fn list_dir_marks_finder_aliases() {
         let d = TmpDir::new("alias");
@@ -1013,14 +1029,19 @@ mod tests {
         fs::write(d.join("note.md"), "hello").unwrap();
         // .alias 扩展名：命中扩展名规则
         fs::write(d.join("目标 替身.alias"), "not-really-alias").unwrap();
-        // 无扩展名 + 经典 alias 内容签名（前 4 字节 0，偏移 8 处 'alis'）
+        // 经典 alias 内容签名（前 4 字节 0，偏移 8 处 'alis'）
         let mut data = vec![0u8; 16];
         data[8..12].copy_from_slice(b"alis");
         fs::write(d.join("签名替身"), &data).unwrap();
+        // 新版 bookmark 签名（Finder 替身实际格式，以 ASCII "book" 开头）
+        let mut bookmark = vec![0u8; 16];
+        bookmark[0..4].copy_from_slice(b"book");
+        fs::write(d.join("bookmark替身"), &bookmark).unwrap();
 
         // 纯函数直接测
         assert!(looks_like_alias(&d.join("目标 替身.alias")));
         assert!(looks_like_alias(&d.join("签名替身")));
+        assert!(looks_like_alias(&d.join("bookmark替身")));
         assert!(!looks_like_alias(&d.join("note.md")));
 
         // list_dir 集成：替身被标出来，普通文件不标
@@ -1028,6 +1049,7 @@ mod tests {
         let by_name = |n: &str| listing.entries.iter().find(|e| e.name == n).unwrap();
         assert!(by_name("目标 替身.alias").is_alias);
         assert!(by_name("签名替身").is_alias);
+        assert!(by_name("bookmark替身").is_alias);
         assert!(!by_name("note.md").is_alias);
         // 替身不是符号链接（它是普通文件）
         assert!(!by_name("目标 替身.alias").is_symlink);

@@ -118,6 +118,7 @@ fn watch_folders(
     state: State<'_, DirWatcherState>,
     paths: Vec<String>,
 ) -> Result<(), String> {
+    dprintln!("[DIRWATCH] watch_folders called with {} paths: {:?}", paths.len(), paths);
     {
         // drop 旧 watcher（重建，避免监听旧文件夹）
         let mut guard = state.watcher.lock().unwrap();
