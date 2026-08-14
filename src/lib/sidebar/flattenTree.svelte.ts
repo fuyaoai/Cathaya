@@ -36,7 +36,7 @@ export type FlatRow = {
 
 // 只显示我们能打开的文件，其余（图片、zip…）先不列，避免噪音
 // 这个集合必须与 FolderTree 的过滤逻辑保持一致
-export const SHOWN_EXT = new Set(["md", "markdown", "mdx", "txt", "text", "html", "htm"]);
+export const SHOWN_EXT = new Set(["md", "markdown", "mdx", "txt", "text", "html", "htm", "pdf"]);
 
 /**
  * 目录树拉平的深度上限（PRD §3.1.3-A ⑤：符号链接跟随的深度上限 40 层）。

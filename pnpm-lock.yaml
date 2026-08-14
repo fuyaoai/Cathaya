@@ -80,6 +80,9 @@ importers:
       lowlight:
         specifier: ^3.3.0
         version: 3.3.0
+      markdown-it:
+        specifier: ^14.3.0
+        version: 14.3.0
       prosemirror-markdown:
         specifier: ^1.13.5
         version: 1.13.5
@@ -96,6 +99,9 @@ importers:
       '@tsconfig/svelte':
         specifier: ^5.0.4
         version: 5.0.8
+      '@types/markdown-it':
+        specifier: ^14.1.2
+        version: 14.1.2
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1

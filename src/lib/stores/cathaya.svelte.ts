@@ -164,7 +164,31 @@ async function ensureFileChangedListener(): Promise<void> {
   );
 }
 
+/** 是不是二进制查看类文件（PDF）——不读内容，交给 PdfViewer 用 asset:// 渲染 */
+function isBinaryViewerPath(path: string): boolean {
+  return /\.pdf$/i.test(path);
+}
+
 async function loadFile(path: string, gen: number): Promise<void> {
+  // PDF 等二进制：不 read_file（内容读不了也读不得），只登记 path + 监听，
+  // 渲染交给 PdfViewer（asset:// 协议由 webview 自己解析）。
+  if (isBinaryViewerPath(path)) {
+    if (gen !== loadGeneration) return;
+    currentFile.path = path;
+    currentFile.content = "";
+    currentFile.dirty = null;
+    currentFile.dirtyState = false;
+    currentFile.revision++;
+    saveStatus.state = "idle";
+    saveStatus.message = "";
+    updateCharCount("");
+    addToRecent(path);
+    await ensureFileChangedListener();
+    if (gen !== loadGeneration) return;
+    await invoke("watch_file", { path });
+    return;
+  }
+
   try {
     const result = await invoke<{ path: string; content: string }>("read_file", { path });
     // 已经切到别的文件了 → 这份内容是过期的，一个字都不能往 currentFile 里写
@@ -351,6 +375,11 @@ export function keepLocalAndOverwriteDisk(): void {
   if (currentFile.dirtyState) {
     triggerAutoSave(0);
   }
+}
+
+/** 拿编辑器最新内容（导出用）：强制序列化一次，防抖窗口里的几键不丢 */
+export function getEditorContent(): string | null {
+  return serializeFlusher ? serializeFlusher() : currentFile.dirty;
 }
 
 // ===== 自动保存触发 =====
