@@ -19,6 +19,12 @@ export type DirEntry = {
   size: number;
   modified: number | null;
   extension: string | null;
+  /** 是否符号链接（PRD §3.1.3-A ⑤） */
+  is_symlink: boolean;
+  /** 链接目标（Rust canonicalize 后的真实路径；断链为 null） */
+  link_target: string | null;
+  /** 链接是否断链（目标不存在） */
+  link_broken: boolean;
 };
 
 export type DirListing = {

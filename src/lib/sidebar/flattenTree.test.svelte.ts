@@ -9,7 +9,8 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { flushSync } from "svelte";
 
-import { sidebar, fsVersion, type DirListing } from "../stores/sidebar.svelte";
+import { sidebar, fsVersion, type DirEntry, type DirListing } from "../stores/sidebar.svelte";
+import { settings } from "../stores/settings.svelte";
 import {
   useFlatFolders,
   insertCreatingRow,
@@ -17,12 +18,29 @@ import {
   type FlatRow,
 } from "./flattenTree.svelte";
 
+/** 构造一条 DirEntry，未给出的字段用默认值（避免每个测试写一堆样板） */
+function entry(name: string, path: string, opts: Partial<DirEntry> = {}): DirEntry {
+  return {
+    name,
+    path,
+    is_dir: false,
+    size: 0,
+    modified: null,
+    extension: null,
+    is_symlink: false,
+    link_target: null,
+    link_broken: false,
+    ...opts,
+  };
+}
+
 describe("useFlatFolders", () => {
   function reset() {
     sidebar.folders = [];
     sidebar.expanded = new Set();
     sidebar.dirListings = new Map();
     fsVersion.n += 1;
+    settings.followSymlinks = true;
   }
 
   beforeEach(reset);
@@ -61,7 +79,7 @@ describe("useFlatFolders", () => {
     // 不加入 expanded
     setListing("/proj", {
       path: "/proj",
-      entries: [{ name: "a.md", path: "/proj/a.md", is_dir: false, size: 1, modified: null, extension: "md" }],
+      entries: [entry("a.md", "/proj/a.md", { size: 1, extension: "md" })],
       error: null,
     });
 
@@ -77,16 +95,14 @@ describe("useFlatFolders", () => {
     setListing("/proj", {
       path: "/proj",
       entries: [
-        { name: "src", path: "/proj/src", is_dir: true, size: 0, modified: null, extension: null },
-        { name: "readme.md", path: "/proj/readme.md", is_dir: false, size: 1, modified: null, extension: "md" },
+        entry("src", "/proj/src", { is_dir: true }),
+        entry("readme.md", "/proj/readme.md", { size: 1, extension: "md" }),
       ],
       error: null,
     });
     setListing("/proj/src", {
       path: "/proj/src",
-      entries: [
-        { name: "main.md", path: "/proj/src/main.md", is_dir: false, size: 1, modified: null, extension: "md" },
-      ],
+      entries: [entry("main.md", "/proj/src/main.md", { size: 1, extension: "md" })],
       error: null,
     });
 
@@ -105,9 +121,9 @@ describe("useFlatFolders", () => {
     setListing("/proj", {
       path: "/proj",
       entries: [
-        { name: "a.md", path: "/proj/a.md", is_dir: false, size: 1, modified: null, extension: "md" },
-        { name: "b.png", path: "/proj/b.png", is_dir: false, size: 1, modified: null, extension: "png" },
-        { name: "c.txt", path: "/proj/c.txt", is_dir: false, size: 1, modified: null, extension: "txt" },
+        entry("a.md", "/proj/a.md", { size: 1, extension: "md" }),
+        entry("b.png", "/proj/b.png", { size: 1, extension: "png" }),
+        entry("c.txt", "/proj/c.txt", { size: 1, extension: "txt" }),
       ],
       error: null,
     });
@@ -134,9 +150,7 @@ describe("useFlatFolders", () => {
     sidebar.expanded.add("/proj/broken");
     setListing("/proj", {
       path: "/proj",
-      entries: [
-        { name: "broken", path: "/proj/broken", is_dir: true, size: 0, modified: null, extension: null },
-      ],
+      entries: [entry("broken", "/proj/broken", { is_dir: true })],
       error: null,
     });
     setListing("/proj/broken", {
@@ -165,9 +179,7 @@ describe("useFlatFolders", () => {
       sidebar.expanded.add(cur);
       setListing(prev, {
         path: prev,
-        entries: [
-          { name: `d${i}`, path: cur, is_dir: true, size: 0, modified: null, extension: null },
-        ],
+        entries: [entry(`d${i}`, cur, { is_dir: true })],
         error: null,
       });
       prev = cur;
@@ -180,6 +192,76 @@ describe("useFlatFolders", () => {
     const last = rows[rows.length - 1];
     expect(last.name).toBe(`d${MAX_TREE_DEPTH}`);
     expect(last.depth).toBe(MAX_TREE_DEPTH);
+  });
+
+  it("符号链接目录带标记，展开时目标在祖先链 → linkLoop 不再展开", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    sidebar.expanded.add("/proj/loop"); // 用户展开了这个链接
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        // loop → /proj（指向祖先）→ 环
+        entry("loop", "/proj/loop", {
+          is_dir: true,
+          is_symlink: true,
+          link_target: "/proj",
+        }),
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    expect(rows).toHaveLength(2); // 顶层 + loop 行，环不再往下展开
+    const loopRow = rows.find((r) => r.path === "/proj/loop");
+    expect(loopRow?.isSymlink).toBe(true);
+    expect(loopRow?.linkTarget).toBe("/proj");
+    expect(loopRow?.linkLoop).toBe(true);
+  });
+
+  it("断链链接带 linkBroken 标记", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        entry("断链", "/proj/断链", { is_symlink: true, link_broken: true }),
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    const broken = rows.find((r) => r.path === "/proj/断链");
+    expect(broken?.isSymlink).toBe(true);
+    expect(broken?.linkBroken).toBe(true);
+    // 断链当文件处理：不可展开、isDir false
+    expect(broken?.isDir).toBe(false);
+  });
+
+  it("关闭跟随符号链接时，链接目录不展开", () => {
+    settings.followSymlinks = false;
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    sidebar.expanded.add("/proj/链接");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        // 指向一个不在祖先链里的目录（不是环，只是被开关挡着）
+        entry("链接", "/proj/链接", {
+          is_dir: true,
+          is_symlink: true,
+          link_target: "/其他/目标",
+        }),
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    expect(rows).toHaveLength(2); // 顶层 + 链接行，链接目录没展开
+    const linkRow = rows.find((r) => r.path === "/proj/链接");
+    expect(linkRow?.isSymlink).toBe(true);
+    expect(linkRow?.linkLoop).toBeUndefined(); // 不是环，只是不跟随
+    expect(linkRow?.linkBroken).toBeFalsy();
   });
 });
 
