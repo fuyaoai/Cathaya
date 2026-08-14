@@ -1,5 +1,6 @@
 <script lang="ts">
   import { open, confirm } from "@tauri-apps/plugin-dialog";
+  import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onMount, onDestroy } from "svelte";
@@ -18,6 +19,8 @@
   import { buildExportHtml } from "./lib/export/exportPdf";
   import { parseFrontMatter } from "./lib/export/templates";
   import Icon from "./lib/ui/Icon.svelte";
+  import ContextMenu from "./lib/sidebar/ContextMenu.svelte";
+  import type { MenuItem } from "./lib/sidebar/menu";
   import { showToast } from "./lib/stores/toast.svelte";
   import { initFileOpen } from "./lib/fileopen";
 
@@ -38,6 +41,7 @@
     toggleSidebar,
     sidebar,
     addFolder,
+    revealInFinder,
   } from "./lib/stores/sidebar.svelte";
   import {
     tabs,
@@ -131,6 +135,45 @@
     // 导出用编辑器最新内容（防抖窗口里的几键不丢）
     const content = getEditorContent() ?? currentFile.content;
     exportHtml = buildExportHtml(content, currentFile.path, templateId);
+  }
+
+  // ===== 内容区右上角 ⋯ 菜单 =====
+
+  let contentMenu = $state<{ x: number; y: number } | null>(null);
+
+  // 只有 Markdown 能导出 PDF（HTML/PDF 是查看类文件）
+  let canExport = $derived(
+    activeTab?.path ? !/\.(html?|htm|pdf)$/i.test(activeTab.path) : false,
+  );
+
+  let contentMenuItems = $derived<MenuItem[]>([
+    {
+      label: "导出 PDF…",
+      disabled: !canExport,
+      onClick: () => {
+        contentMenu = null;
+        showExport();
+      },
+    },
+    {
+      label: "在访达中显示",
+      onClick: () => {
+        contentMenu = null;
+        if (currentFile.path) void revealInFinder(currentFile.path);
+      },
+    },
+    {
+      label: "复制路径",
+      onClick: () => {
+        contentMenu = null;
+        if (currentFile.path) void writeText(currentFile.path);
+      },
+    },
+  ]);
+
+  function openContentMenu(e: MouseEvent) {
+    e.stopPropagation();
+    contentMenu = { x: e.clientX, y: e.clientY };
   }
 
   function showQuickOpen() {
@@ -468,6 +511,20 @@
         </div>
       {/if}
 
+      <!-- 内容区右上角 ⋯ 菜单（导出 PDF / 访达 / 复制路径） -->
+      {#if activeTab?.path}
+        <div class="content-actions">
+          <button
+            class="content-dots"
+            onclick={openContentMenu}
+            title="更多操作"
+            aria-label="更多操作"
+          >
+            ⋯
+          </button>
+        </div>
+      {/if}
+
       <!-- 主内容右下角状态信息 -->
       <div class="content-status">
         <span class="status-save status-{saveStatus.state}">
@@ -504,6 +561,14 @@
 />
 {#if exportHtml}
   <PrintView html={exportHtml} onDone={() => (exportHtml = null)} />
+{/if}
+{#if contentMenu}
+  <ContextMenu
+    x={contentMenu.x}
+    y={contentMenu.y}
+    items={contentMenuItems}
+    onClose={() => (contentMenu = null)}
+  />
 {/if}
 <ToastHost />
 
@@ -686,6 +751,36 @@
   }
 
   /* 主内容右下角状态信息 */
+  /* 内容区右上角 ⋯ 菜单按钮：半透明悬浮，hover 变实 */
+  .content-actions {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.6rem;
+    z-index: 20;
+  }
+
+  .content-dots {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--cathaya-surface);
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    color: var(--cathaya-muted);
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.55;
+  }
+
+  .content-dots:hover {
+    opacity: 1;
+    color: var(--cathaya-fg);
+  }
+
   .content-status {
     position: absolute;
     bottom: 0.5rem;
