@@ -243,7 +243,7 @@
 
 <main class="cathaya-shell">
   <!-- 顶部栏：折叠按钮在红绿灯行，搜索/设置/打开按钮 -->
-  <header class="cathaya-topbar">
+  <header class="cathaya-topbar" data-tauri-drag-region>
     <!-- 左侧：折叠按钮（红绿灯同一行，跟着窗口拖拽） -->
     <button
       class="sidebar-toggle"
@@ -256,7 +256,6 @@
     {#if settings.showBrand}
       <div class="brand">
         <span class="logo"><Icon name="tree" size={15} /></span>
-        <span class="brand-name">Cathaya</span>
       </div>
     {/if}
 
@@ -433,7 +432,6 @@
   }
 
   .logo { font-size: 1.1rem; }
-  .brand-name { font-size: 0.95rem; }
 
   .topbar-spacer {
     flex: 1;
