@@ -286,6 +286,29 @@ describe("useFlatFolders", () => {
     // 普通 png 还是被过滤（只有替身放行）
     expect(rows.find((r) => r.path === "/proj/普通.png")).toBeUndefined();
   });
+
+  it("构建产物目录（node_modules / target）不在树里显示", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    sidebar.expanded.add("/proj/target"); // 即使被展开也不显示
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        entry("target", "/proj/target", { is_dir: true }),
+        entry("node_modules", "/proj/node_modules", { is_dir: true }),
+        entry("src", "/proj/src", { is_dir: true }),
+        entry("readme.md", "/proj/readme.md", { extension: "md" }),
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    expect(rows.find((r) => r.path === "/proj/target")).toBeUndefined();
+    expect(rows.find((r) => r.path === "/proj/node_modules")).toBeUndefined();
+    // 正常目录和文件不受影响
+    expect(rows.find((r) => r.path === "/proj/src")).toBeDefined();
+    expect(rows.find((r) => r.path === "/proj/readme.md")).toBeDefined();
+  });
 });
 
 describe("insertCreatingRow", () => {

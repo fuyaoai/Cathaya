@@ -8,6 +8,7 @@ import {
   sidebar,
   fsVersion,
   baseName,
+  IGNORED_DIR_SEGMENTS,
   type DirEntry,
   type DirListing,
 } from "../stores/sidebar.svelte";
@@ -109,6 +110,11 @@ function walk(
   }
 
   for (const entry of listing.entries) {
+    // 构建产物 / 第三方托管目录不在树里显示（node_modules、target；
+    // .git / .obsidian 等以 . 开头已被 list_dir 隐藏）。不显示它们，
+    // 用户展开项目文件夹时才不会被几百个编译产物刷屏。
+    if (entry.is_dir && IGNORED_DIR_SEGMENTS.includes(entry.name)) continue;
+
     // symlink 和替身一律显示（断链的、指向非文本的、替身文件都要让用户看到
     // 并标记——它们存在于文件系统里，藏起来会让人以为文件丢了）；
     // 普通文件才按可打开扩展名过滤。
