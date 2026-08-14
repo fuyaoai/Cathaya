@@ -1,31 +1,40 @@
 <!--
-  ExportDialog.svelte — 导出 PDF 的模板选择弹窗
+  ExportDialog.svelte — 导出 PDF 的预览 + 模板选择弹窗
+
+  流程：选模板（实时预览排版效果）→ 导出 → 系统打印面板
+  （在面板左下角「PDF → 存储为 PDF」即可选择保存位置）→ 完成提示。
 -->
 <script lang="ts">
-  import { templates } from "./templates";
+  import { templates, parseFrontMatter } from "./templates";
+  import { buildExportHtml } from "./exportPdf";
 
   let {
     visible,
-    defaultTemplate,
+    markdown,
+    filePath,
     onClose,
     onExport,
   }: {
     visible: boolean;
-    defaultTemplate?: string;
+    markdown: string;
+    filePath: string;
     onClose: () => void;
-    onExport: (templateId: string) => void;
+    onExport: (html: string) => void;
   } = $props();
 
-  // md front matter 里写了 template 就默认选中它，否则第一个。
-  // 每次打开时重置（$state 初始化只算一次，二次打开不同文件要重新算）
+  // 每次打开重置选中：md front matter 写了 template 就默认它，否则第一个
   let selected = $state(templates[0].id);
   $effect(() => {
     if (visible) {
-      selected = templates.some((t) => t.id === defaultTemplate)
-        ? (defaultTemplate ?? templates[0].id)
+      const { meta } = parseFrontMatter(markdown);
+      selected = templates.some((t) => t.id === meta.template)
+        ? (meta.template ?? templates[0].id)
         : templates[0].id;
     }
   });
+
+  // 预览 HTML 跟着选中模板走（切模板实时刷新）
+  let previewHtml = $derived(buildExportHtml(markdown, filePath, selected));
 
   function handleKeydown(e: KeyboardEvent) {
     e.stopPropagation();
@@ -57,26 +66,43 @@
         <span class="hint">Esc</span>
       </header>
 
-      <p class="preamble">
-        选择排版模板，然后在弹出的系统打印面板里选「存为 PDF」。模板可用 md
-        文件头 front matter 指定（<code>---\ntemplate: 模板id\n---</code>）。
-      </p>
-
-      <div class="tpl-list">
+      <!-- 模板选择（标签式，切换实时预览） -->
+      <div class="tpl-tabs" role="tablist">
         {#each templates as t}
-          <label class="tpl" class:active={selected === t.id}>
-            <input type="radio" bind:group={selected} value={t.id} />
-            <span class="tpl-text">
-              <span class="tpl-name">{t.name}</span>
-              <span class="tpl-desc">{t.desc}</span>
-            </span>
-          </label>
+          <button
+            class="tpl-tab"
+            class:active={selected === t.id}
+            role="tab"
+            aria-selected={selected === t.id}
+            title={t.desc}
+            onclick={() => (selected = t.id)}
+          >
+            {t.name}
+          </button>
         {/each}
+      </div>
+
+      <!-- 排版预览 -->
+      <div class="preview-wrap">
+        {#key selected}
+          <iframe
+            class="preview-frame"
+            srcdoc={previewHtml}
+            title="导出预览"
+          ></iframe>
+        {/key}
+      </div>
+
+      <div class="guide">
+        点击「导出 PDF…」后，在系统打印面板左下角选择
+        <strong>「PDF → 存储为 PDF」</strong>，即可选择保存位置。
       </div>
 
       <footer class="export-foot">
         <button class="cancel" onclick={onClose}>取消</button>
-        <button class="primary" onclick={() => onExport(selected)}>导出…</button>
+        <button class="primary" onclick={() => onExport(previewHtml)}>
+          导出 PDF…
+        </button>
       </footer>
     </div>
   </div>
@@ -90,13 +116,16 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding-top: 14vh;
+    padding-top: 8vh;
     z-index: 1000;
   }
 
   .export-dialog {
-    width: 480px;
-    max-width: 92vw;
+    width: 760px;
+    max-width: 94vw;
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
     background: var(--cathaya-surface);
     border: 1px solid var(--cathaya-border);
     border-radius: 8px;
@@ -128,78 +157,74 @@
     padding: 0.05rem 0.3rem;
   }
 
-  .preamble {
-    margin: 0.9rem 1rem 0.5rem;
+  .tpl-tabs {
+    display: flex;
+    gap: 0.3rem;
+    padding: 0.6rem 1rem 0;
+  }
+
+  .tpl-tab {
+    padding: 0.3rem 0.9rem;
+    background: transparent;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+  }
+
+  .tpl-tab:hover {
+    color: var(--cathaya-fg);
+    background: var(--cathaya-border);
+  }
+
+  .tpl-tab.active {
+    background: var(--cathaya-accent);
+    border-color: var(--cathaya-accent);
+    color: white;
+  }
+
+  .preview-wrap {
+    flex: 1;
+    min-height: 0;
+    margin: 0.7rem 1rem 0;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: #ffffff;
+  }
+
+  .preview-frame {
+    width: 100%;
+    height: 100%;
+    border: none;
+    display: block;
+    background: #ffffff;
+  }
+
+  .guide {
+    margin: 0.6rem 1rem 0;
     font-size: 0.78rem;
     color: var(--cathaya-muted);
     line-height: 1.6;
   }
 
-  .preamble code {
-    font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.72rem;
-    background: var(--cathaya-border);
-    border-radius: 3px;
-    padding: 0.05em 0.3em;
-  }
-
-  .tpl-list {
-    padding: 0.3rem 1rem 0.8rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-
-  .tpl {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    padding: 0.55rem 0.6rem;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-
-  .tpl:hover {
-    background: var(--cathaya-border);
-  }
-
-  .tpl.active {
-    background: var(--cathaya-border);
-  }
-
-  .tpl input {
-    margin-top: 0.15rem;
-    accent-color: var(--cathaya-accent);
-  }
-
-  .tpl-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    min-width: 0;
-  }
-
-  .tpl-name {
-    font-size: 0.88rem;
+  .guide strong {
     color: var(--cathaya-fg);
-  }
-
-  .tpl-desc {
-    font-size: 0.75rem;
-    color: var(--cathaya-muted);
-    line-height: 1.45;
+    font-weight: 600;
   }
 
   .export-foot {
     display: flex;
     justify-content: flex-end;
+    align-items: center;
     gap: 0.6rem;
-    padding: 0.6rem 1rem;
-    border-top: 1px solid var(--cathaya-border);
+    padding: 0.7rem 1rem;
   }
 
   .export-foot button {
-    padding: 0.3rem 1rem;
+    padding: 0.32rem 1rem;
     border-radius: 4px;
     font: inherit;
     font-size: 0.82rem;

@@ -16,8 +16,6 @@
   import SettingsPanel from "./lib/settings/SettingsPanel.svelte";
   import ExportDialog from "./lib/export/ExportDialog.svelte";
   import PrintView from "./lib/export/PrintView.svelte";
-  import { buildExportHtml } from "./lib/export/exportPdf";
-  import { parseFrontMatter } from "./lib/export/templates";
   import Icon from "./lib/ui/Icon.svelte";
   import ContextMenu from "./lib/sidebar/ContextMenu.svelte";
   import type { MenuItem } from "./lib/sidebar/menu";
@@ -115,7 +113,9 @@
 
   let exportVisible = $state(false);
   let exportHtml = $state<string | null>(null);
-  let exportDefaultTemplate = $state<string | undefined>(undefined);
+  // 导出内容 + 路径（传给预览弹窗；打印时用编辑器最新内容）
+  let exportMarkdown = $state("");
+  let exportFilePath = $state("");
 
   function showExport() {
     // 只对 Markdown 文件开放导出
@@ -123,18 +123,15 @@
       showToast("导出 PDF 仅支持 Markdown 文件");
       return;
     }
-    // md 文件头写了 template 就默认选中它
-    const { meta } = parseFrontMatter(getEditorContent() ?? currentFile.content);
-    exportDefaultTemplate = meta.template;
+    // 用编辑器最新内容（防抖窗口里的几键不丢），预览弹窗自己解析 front matter
+    exportMarkdown = getEditorContent() ?? currentFile.content;
+    exportFilePath = currentFile.path ?? "";
     exportVisible = true;
   }
 
-  function handleExport(templateId: string) {
+  function handleExport(html: string) {
     exportVisible = false;
-    if (!currentFile.path) return;
-    // 导出用编辑器最新内容（防抖窗口里的几键不丢）
-    const content = getEditorContent() ?? currentFile.content;
-    exportHtml = buildExportHtml(content, currentFile.path, templateId);
+    exportHtml = html;
   }
 
   // ===== 内容区右上角 ⋯ 菜单 =====
@@ -555,12 +552,19 @@
 <SettingsPanel visible={settingsVisible} onClose={() => (settingsVisible = false)} />
 <ExportDialog
   visible={exportVisible}
-  defaultTemplate={exportDefaultTemplate}
+  markdown={exportMarkdown}
+  filePath={exportFilePath}
   onClose={() => (exportVisible = false)}
   onExport={handleExport}
 />
 {#if exportHtml}
-  <PrintView html={exportHtml} onDone={() => (exportHtml = null)} />
+  <PrintView
+    html={exportHtml}
+    onDone={() => {
+      exportHtml = null;
+      showToast("导出流程已结束：如已在打印面板选择「存储为 PDF」，文件即保存成功");
+    }}
+  />
 {/if}
 {#if contentMenu}
   <ContextMenu
