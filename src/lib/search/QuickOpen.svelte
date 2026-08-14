@@ -4,7 +4,7 @@
   P3 范围：文件名 fuzzy 匹配
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { sidebar, listDir, type DirEntry } from "../stores/sidebar.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
@@ -40,18 +40,24 @@
   let loading = $state(false);
   let contentLoading = $state(false);
 
-  // 加载所有 sidebar 文件夹下的 .md 文件名
+  // 加载所有 sidebar 文件夹下的 .md 文件名。
+  // loadAllFiles 是异步递归，快速开合面板时会有多次遍历同时在飞，
+  // 用 loadSeq 只认最新那一次：旧遍历结束时不覆盖 allFiles、不碰 loading。
+  let loadSeq = 0;
   $effect(() => {
     if (!visible) return;
     loadAllFiles();
   });
 
   async function loadAllFiles() {
+    const mySeq = ++loadSeq;
     loading = true;
     const files: FileResult[] = [];
     for (const folder of sidebar.folders) {
       await collectFiles(folder, folder.split("/").pop() || folder, files);
+      if (mySeq !== loadSeq) return; // 面板已重开，这份遍历作废
     }
+    if (mySeq !== loadSeq) return;
     allFiles = files;
     loading = false;
     selectedIndex = 0;
@@ -85,17 +91,30 @@
     }
   }
 
-  // 内容搜索：query 变化时防抖调用后端
+  // 内容搜索：query 变化时防抖调用后端。
+  // 竞态保护：invoke 是异步的，快速改关键词时旧请求可能比新请求后返回，
+  // 不拦的话旧结果会覆盖新结果（跟 cathaya.svelte 的 loadGeneration 同理）。
+  // searchSeq 只认最新一次请求，过期的返回直接丢弃。
   let searchTimeout: ReturnType<typeof setTimeout> | null = null;
+  let searchSeq = 0;
+
+  // 面板组件常驻（visible 只切 #if），卸载只发生在 app 销毁时；
+  // 但 timer 里挂着 invoke，销毁时清掉，别让野调用留在半路上。
+  onDestroy(() => {
+    if (searchTimeout) clearTimeout(searchTimeout);
+    searchSeq++; // 让在飞的旧请求作废
+  });
   $effect(() => {
     const q = query.trim();
     if (searchTimeout) clearTimeout(searchTimeout);
     if (!q) {
+      searchSeq++; // 让还在飞的旧请求全部作废
       contentResults = [];
       contentLoading = false;
       return;
     }
     contentLoading = true;
+    const mySeq = ++searchSeq;
     searchTimeout = setTimeout(async () => {
       try {
         const results = await invoke<ContentResult[]>("search_content", {
@@ -103,11 +122,13 @@
           query: q,
           limit: 30,
         });
+        if (mySeq !== searchSeq) return;
         contentResults = results;
       } catch {
+        if (mySeq !== searchSeq) return;
         contentResults = [];
       }
-      contentLoading = false;
+      if (mySeq === searchSeq) contentLoading = false;
     }, 300);
   });
 

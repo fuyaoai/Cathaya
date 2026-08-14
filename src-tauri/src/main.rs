@@ -16,6 +16,19 @@ use cathaya_lib::{
     PendingFiles, WatcherState,
 };
 
+/// 调试日志：只在 debug 构建输出。
+///
+/// 为什么要有它：Cathaya 是"零网络、隐私优先"的本地 app，release 包往 stderr
+/// 打调试信息没有意义，而且 `take_pending_files` / `RunEvent::Opened` 里那两条
+/// 会把**用户的文件路径**打进日志——那是不该出现在生产环境里的东西。
+/// 包一层宏，release 构建里这些调用直接编译成空。
+macro_rules! dprintln {
+    ($($arg:tt)*) => {
+        #[cfg(debug_assertions)]
+        { eprintln!($($arg)*); }
+    };
+}
+
 /// 后端 → 前端：「有文件要打开，来 take」
 const OPEN_FILES_EVENT: &str = "cathaya://open-files";
 
@@ -177,7 +190,7 @@ fn search_content(
 fn take_pending_files(state: State<'_, PendingFiles>) -> Vec<String> {
     let mut guard = state.paths.lock().unwrap();
     let taken = std::mem::take(&mut *guard);
-    eprintln!("[CATHAYA PENDING] 前端取走 {} 个文件: {:?}", taken.len(), taken);
+    dprintln!("[CATHAYA PENDING] 前端取走 {} 个文件: {:?}", taken.len(), taken);
     taken
 }
 
@@ -223,34 +236,34 @@ fn main() {
             search_content,
         ])
         .setup(|app| {
-            eprintln!("[CATHAYA SETUP] start");
+            dprintln!("[CATHAYA SETUP] start");
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
-                eprintln!("[CATHAYA SETUP] data dir: {:?}", dir);
+                dprintln!("[CATHAYA SETUP] data dir: {:?}", dir);
             }
 
             // 列所有 webview window
             let windows = app.webview_windows();
-            eprintln!("[CATHAYA SETUP] webview windows count: {}", windows.len());
+            dprintln!("[CATHAYA SETUP] webview windows count: {}", windows.len());
             for (label, _w) in windows.iter() {
-                eprintln!("[CATHAYA SETUP]   - label: {}", label);
+                dprintln!("[CATHAYA SETUP]   - label: {}", label);
             }
 
             // 强制拿焦点 + 提到最前
             #[cfg(target_os = "macos")]
             {
                 let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
-                eprintln!("[CATHAYA SETUP] set activation policy Regular");
+                dprintln!("[CATHAYA SETUP] set activation policy Regular");
                 if let Some(window) = app.get_webview_window("main") {
-                    eprintln!("[CATHAYA SETUP] found 'main' window, showing");
+                    dprintln!("[CATHAYA SETUP] found 'main' window, showing");
                     let _ = window.show();
                     let _ = window.set_focus();
                 } else {
-                    eprintln!("[CATHAYA SETUP] NO 'main' window found!");
+                    dprintln!("[CATHAYA SETUP] NO 'main' window found!");
                 }
             }
 
-            eprintln!("[CATHAYA SETUP] done");
+            dprintln!("[CATHAYA SETUP] done");
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -273,7 +286,7 @@ fn main() {
                 .filter_map(|u| u.to_file_path().ok())
                 .map(|p| p.to_string_lossy().to_string())
                 .collect();
-            eprintln!("[CATHAYA OPENED] {:?}", paths);
+            dprintln!("[CATHAYA OPENED] {:?}", paths);
             accept_files(_app_handle, paths);
         }
     });
