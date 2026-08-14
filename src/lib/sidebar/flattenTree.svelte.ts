@@ -18,6 +18,16 @@ export type FlatRow = {
 // 这个集合必须与 FolderTree 的过滤逻辑保持一致
 export const SHOWN_EXT = new Set(["md", "markdown", "mdx", "txt", "text"]);
 
+/**
+ * 目录树拉平的深度上限（PRD §3.1.3-A ⑤：符号链接跟随的深度上限 40 层）。
+ *
+ * 树的展开是"用户手动点"驱动的，天然不会自己无限递归；但符号链接目录
+ * （跟随后指向祖先的环）可以让用户一层层展开到任意深，缩进无界。
+ * 深度守卫是防御性的：超过上限就不再往下走。环的真正拦截（inode 去重、
+ * 🔁 标记）属于符号链接跟随功能本体，见 PRD §3.1.3-A ⑤。
+ */
+export const MAX_TREE_DEPTH = 40;
+
 export function isShownFile(entry: DirEntry): boolean {
   return entry.extension !== null && SHOWN_EXT.has(entry.extension);
 }
@@ -52,6 +62,10 @@ export function useFlatFolders(): () => FlatRow[] {
 }
 
 function walk(parentPath: string, depth: number, rows: FlatRow[]): void {
+  // 超过上限的层不再展开。walk 的 depth 是 parentPath 的层级（根目录子项从 1 起），
+  // depth > MAX_TREE_DEPTH 意味着已经比"允许的最深层"还深一层。
+  if (depth > MAX_TREE_DEPTH) return;
+
   const listing = sidebar.dirListings.get(parentPath);
   if (!listing) return; // 还没加载
   if (listing.error) return;

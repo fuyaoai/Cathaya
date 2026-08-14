@@ -318,10 +318,23 @@ pub struct ContentMatch {
     pub snippet: String,
 }
 
+/// 目录遍历深度上限（PRD §3.1.3-A ⑤：符号链接跟随的深度上限 40 层）。
+///
+/// 环已经被 visited 去重拦住（见 search_content_in_dirs），这个上限是第二道防线：
+/// 防"真·很深"的目录树把调用栈/内存拖垮，以及 canonicalize 失败（链接失效）
+/// 导致 visited 拦不住的那种边角情况。
+const MAX_SEARCH_DEPTH: usize = 40;
+
 /// 在指定文件夹列表的所有 .md 文件里搜索内容。
 ///
 /// 返回最多 `limit` 条匹配，按文件路径分组。每个文件最多返回 3 条
 /// 匹配行（避免一个大文件刷屏）。匹配是大小写不敏感的子串查找。
+///
+/// **防符号链接环（PRD 立项理由 §3.1.3-A ⑤）**：遍历跟随目录符号链接
+/// （`entry.metadata()` 会解析链接），环会让"字符串层面的路径"永不相同——
+/// a 里有个指向祖先的链接，链接路径每次都是新字符串，没有 visited 去重就会
+/// 无限入栈。这里用 `canonicalize` 把目录解析成**真实路径**做 visited：
+/// 环的每一圈都落在同一个真实路径 key 上，第二次进同一个目录直接跳过。
 pub fn search_content_in_dirs(
     folders: &[String],
     query: &str,
@@ -332,16 +345,28 @@ pub fn search_content_in_dirs(
     }
     let q = query.to_lowercase();
     let mut results: Vec<ContentMatch> = vec![];
-    let mut per_file_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut per_file_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut visited: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
 
     for folder in folders {
         if results.len() >= limit {
             break;
         }
-        let mut stack = vec![folder.clone()];
-        while let Some(dir) = stack.pop() {
+        // (路径, 深度)
+        let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::from(folder), 0)];
+        while let Some((dir, depth)) = stack.pop() {
             if results.len() >= limit {
                 break;
+            }
+            if depth >= MAX_SEARCH_DEPTH {
+                continue;
+            }
+            // 进目录前先去重。canonicalize 失败（目录刚被删）就退回原路径，
+            // 那种情况下环拦不住，但深度上限会兜底。
+            let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+            if !visited.insert(real) {
+                continue;
             }
             let entries = match fs::read_dir(&dir) {
                 Ok(d) => d.flatten().collect::<Vec<_>>(),
@@ -358,7 +383,7 @@ pub fn search_content_in_dirs(
                 let path = entry.path();
                 let meta = entry.metadata().ok();
                 if meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
-                    stack.push(path.to_string_lossy().to_string());
+                    stack.push((path, depth + 1));
                     continue;
                 }
                 // 只搜 .md / .markdown / .mdx / .txt
@@ -835,5 +860,81 @@ mod tests {
     fn read_md_file_missing_file_is_error_not_panic() {
         let d = TmpDir::new("missing");
         assert!(read_md_file(&d.s("不存在.md")).is_err());
+    }
+
+    /// 目录里有符号链接环时，搜索必须在有限时间内结束，不能无限递归。
+    ///
+    /// 造法：root/loop → root 自己。`entry.metadata()` 跟随符号链接，
+    /// 所以 loop 会被当成目录；修之前遍历没有 visited 去重，链接路径每次都是
+    /// 新字符串，会无限入栈直到栈溢出 / 超时。
+    ///
+    /// 跑在子线程 + recv_timeout：cargo test 没有默认超时，真死循环的话
+    /// 测试会挂到 CI 超时而不是这里明确报错。
+    #[test]
+    fn search_survives_symlink_loop() {
+        let d = TmpDir::new("search-loop");
+        let root = d.0.clone();
+        // 环里放一个真实目标文件，证明搜索在防环的同时仍然正常工作
+        fs::write(root.join("target.md"), "cathaya 银杉 alpha").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root_s = root.to_string_lossy().to_string();
+        let handle = std::thread::spawn(move || {
+            let hits = search_content_in_dirs(&[root_s], "银杉", 50);
+            tx.send(hits).unwrap();
+        });
+
+        // 5 秒没返回 = 死循环
+        let hits = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("搜索遇到符号链接环时卡死了：遍历没有 visited 去重");
+        handle.join().unwrap();
+
+        assert!(
+            hits.iter().any(|h| h.name == "target.md"),
+            "防环之后应该还能搜到真实文件，实际命中: {:?}",
+            hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>()
+        );
+        // visited 去重后同一个真实目录只处理一次，target.md 最多贡献 3 条（per_file_counts 上限）
+        let target_hits = hits.iter().filter(|h| h.name == "target.md").count();
+        assert!(
+            target_hits <= 3,
+            "环导致同一文件被反复搜：{} 条（最多应 3 条）",
+            target_hits
+        );
+    }
+
+    /// 超过 MAX_SEARCH_DEPTH 的目录不搜索（深度上限兜底）。
+    ///
+    /// 目标文件放在第 MAX_SEARCH_DEPTH+1 层，应该搜不到它。
+    /// 如果深度上限失效，这个测试会红（能搜到）。
+    #[test]
+    fn search_respects_depth_limit() {
+        let d = TmpDir::new("search-depth");
+        let root = d.0.clone();
+        let mut dir = root.clone();
+        for _ in 0..=MAX_SEARCH_DEPTH {
+            dir = dir.join("x");
+            fs::create_dir(&dir).unwrap();
+        }
+        fs::write(dir.join("deep.md"), "银杉深处 alpha").unwrap();
+
+        let root_s = root.to_string_lossy().to_string();
+        let hits = search_content_in_dirs(&[root_s.clone()], "银杉深处", 50);
+        assert!(
+            hits.is_empty(),
+            "超过深度上限的目录不该被搜索到，实际命中 {} 条",
+            hits.len()
+        );
+
+        // 对照：把同样的文件放到浅层（第 1 层），应该能搜到——证明搜索本身没坏
+        fs::write(root.join("shallow.md"), "银杉深处 alpha").unwrap();
+        let hits2 = search_content_in_dirs(&[root_s], "银杉深处", 50);
+        assert!(
+            hits2.iter().any(|h| h.name == "shallow.md"),
+            "浅层文件应该能搜到，搜索功能被深度上限误伤了"
+        );
     }
 }

@@ -10,7 +10,12 @@ import { describe, expect, it, beforeEach } from "vitest";
 import { flushSync } from "svelte";
 
 import { sidebar, fsVersion, type DirListing } from "../stores/sidebar.svelte";
-import { useFlatFolders, insertCreatingRow, type FlatRow } from "./flattenTree.svelte";
+import {
+  useFlatFolders,
+  insertCreatingRow,
+  MAX_TREE_DEPTH,
+  type FlatRow,
+} from "./flattenTree.svelte";
 
 describe("useFlatFolders", () => {
   function reset() {
@@ -121,6 +126,33 @@ describe("useFlatFolders", () => {
     expect(rows).toEqual([
       { path: "/proj", name: "proj", isDir: true, depth: 0, isTopLevel: true },
     ]);
+  });
+
+  it("超过 MAX_TREE_DEPTH 的层不再展开", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    // 造一条 45 层的目录链（模拟符号链接环层层展开的场景）
+    let prev = "/proj";
+    for (let i = 1; i <= MAX_TREE_DEPTH + 5; i++) {
+      const cur = `${prev}/d${i}`;
+      sidebar.expanded.add(cur);
+      setListing(prev, {
+        path: prev,
+        entries: [
+          { name: `d${i}`, path: cur, is_dir: true, size: 0, modified: null, extension: null },
+        ],
+        error: null,
+      });
+      prev = cur;
+    }
+
+    const rows = capture();
+    // 顶层 + MAX_TREE_DEPTH 层子目录；第 MAX_TREE_DEPTH+1 层及以下不再展开
+    expect(rows.length).toBe(1 + MAX_TREE_DEPTH);
+    // 最深一层的路径应该是 d40（depth = 40）
+    const last = rows[rows.length - 1];
+    expect(last.name).toBe(`d${MAX_TREE_DEPTH}`);
+    expect(last.depth).toBe(MAX_TREE_DEPTH);
   });
 });
 
