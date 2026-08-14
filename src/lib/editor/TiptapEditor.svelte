@@ -17,38 +17,94 @@
     currentFile,
     triggerAutoSave,
     updateCharCount,
-    markDirty,
+    markDirtyTick,
+    commitSerialized,
+    registerSerializeFlusher,
+    LARGE_DOC_THRESHOLD,
   } from "../stores/cathaya.svelte";
+
+  /** 序列化防抖：停止输入 300ms 才做一次全量序列化（PRD §8.1 隐患 2） */
+  const SERIALIZE_DELAY = 300;
 
   let element: HTMLElement;
   let editor: Editor | null = $state(null);
   let lastLoadedPath: string | null = null;
   let lastLoadedRevision = -1;
   let suppressUpdate = false; // 程序改内容时不触发自动保存
+  let serializeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  onMount(() => {
-    editor = new Editor({
+  // 大文档模式（PRD §8.1）：超过阈值重建为精简扩展（关语法高亮 + Typography）
+  let largeDoc = $derived(
+    currentFile.path !== null && currentFile.content.length > LARGE_DOC_THRESHOLD,
+  );
+  // 当前编辑器实例用的扩展配置，避免重复重建
+  let editorLargeDoc = $state(false);
+
+  /** 防抖全量序列化：更新 currentFile.dirty + 字符数（不触发保存） */
+  function scheduleSerialize() {
+    if (serializeTimer) clearTimeout(serializeTimer);
+    serializeTimer = setTimeout(() => {
+      serializeTimer = null;
+      if (!editor || suppressUpdate) return;
+      commitSerialized(editorToMarkdown(editor));
+    }, SERIALIZE_DELAY);
+  }
+
+  function createEditor(large: boolean): Editor {
+    return new Editor({
       element,
-      extensions: createExtensions(),
+      extensions: createExtensions({ largeDoc: large }),
       content: "",
       autofocus: "end",
-      onUpdate: ({ editor }) => {
+      onUpdate: () => {
         if (suppressUpdate) return;
-
-        const md = editorToMarkdown(editor);
-        updateCharCount(md);
-
-        // 标记 dirty + 触发自动保存（重置防抖计时器）。
-        // markDirty 内部会同步更新 tab 的 dirty 状态；
-        // 内容回到磁盘版本时 markDirty 会把 dirty 置回 null，这里不用管。
-        if (currentFile.path) {
-          markDirty(md);
-          if (currentFile.dirty !== null) {
-            triggerAutoSave();
-          }
-        }
+        if (!currentFile.path) return;
+        // 每键只做 O(1) 置脏 + 重置两个防抖定时器（序列化 300ms / 保存 1.5s）。
+        // 不再每次 keystroke 全量序列化——大文档掉帧的根源（PRD 隐患 2）。
+        markDirtyTick();
+        scheduleSerialize();
+        triggerAutoSave();
       },
     });
+  }
+
+  onMount(() => {
+    editor = createEditor(largeDoc);
+    editorLargeDoc = largeDoc;
+    // 编辑器刚建出来是空的，强制下面的 $effect 重灌一次
+    lastLoadedPath = null;
+    lastLoadedRevision = -1;
+    // 把「强制序列化」能力交给 cathaya store：保存 / 关窗落盘前调用，
+    // 保证写盘的是编辑器最新内容（防抖窗口里的几键不丢）。
+    registerSerializeFlusher(() => {
+      if (!editor) return currentFile.dirty;
+      const md = editorToMarkdown(editor);
+      commitSerialized(md);
+      return currentFile.dirty;
+    });
+  });
+
+  // 大文档状态变化（换文件导致超阈值/掉出阈值）→ 重建编辑器换扩展集。
+  // 重建只发生在打开/切换文件时，编辑过程中 largeDoc 不变，不会闪。
+  $effect(() => {
+    if (!editor) return;
+    const target = largeDoc;
+    if (target === editorLargeDoc) return;
+    editorLargeDoc = target;
+
+    const content = currentFile.content;
+    editor.destroy();
+    editor = createEditor(target);
+    // 重灌当前内容（setContent 带 emitUpdate:false，不触发 onUpdate）
+    suppressUpdate = true;
+    try {
+      markdownToEditor(editor, content, { cursor: "start" });
+      element.scrollTop = 0;
+      lastLoadedPath = currentFile.path;
+      lastLoadedRevision = currentFile.revision;
+    } finally {
+      suppressUpdate = false;
+    }
   });
 
   // 监听 currentFile 变化 → 重载内容
@@ -64,6 +120,12 @@
     if (path === lastLoadedPath && revision === lastLoadedRevision) return;
 
     untrack(() => {
+      // 切文件时清掉还没落地的防抖序列化：旧定时器醒来会用**新**文件
+      // 的编辑器内容覆盖 dirty，把脏数据记到错误路径上。
+      if (serializeTimer) {
+        clearTimeout(serializeTimer);
+        serializeTimer = null;
+      }
       suppressUpdate = true;
       try {
         if (path) {
@@ -89,6 +151,7 @@
   });
 
   onDestroy(() => {
+    if (serializeTimer) clearTimeout(serializeTimer);
     editor?.destroy();
   });
 </script>

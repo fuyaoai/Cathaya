@@ -39,10 +39,11 @@ export function registerSaveFlusher(fn: () => Promise<void>): void {
 /**
  * 把当前激活标签待保存的改动落盘。
  *
- * 这是「切走 / 关掉当前标签」之前唯一的一道防线，因为**编辑中的内容只存在于
- * cathaya store 的 currentFile.dirty 里，不在 Tab 对象上**。activeId 一变，
- * cathaya 的 $effect 就会 loadFile(新路径) 把 currentFile 整个覆盖掉——
- * 不先落盘的话那份内容就真的没了，而 tab.dirty 还留着 true，
+ * 这是「切走 / 关掉当前标签」之前唯一的一道防线，因为**编辑中的内容存在于
+ * 编辑器里**（cathaya store 的 currentFile.dirty 只是防抖序列化的快照）。
+ * activeId 一变，cathaya 的 $effect 就会 loadFile(新路径) 把 currentFile
+ * 整个覆盖掉——不先落盘的话那份内容就真的没了（saveFile 会先强制编辑器
+ * 序列化，见 registerSerializeFlusher），而 tab.dirty 还留着 true，
  * 小圆点会一直亮着骗人（背后已经没有内容）。
  */
 async function flushActiveTab(): Promise<void> {

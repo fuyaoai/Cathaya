@@ -22,6 +22,7 @@
     keepLocalAndOverwriteDisk,
     externalChangeNotice,
     initFileSync,
+    LARGE_DOC_THRESHOLD,
   } from "./lib/stores/cathaya.svelte";
   import {
     toggleSidebar,
@@ -228,10 +229,22 @@
         ? "已保存"
         : saveStatus.state === "error"
           ? saveStatus.message
-          : currentFile.dirty !== null
+          : currentFile.dirtyState
             ? "未保存"
             : "已同步",
   );
+
+  // 大文档模式提示（PRD §8.1）：超过阈值编辑器自动降级，
+  // 提示条告知用户并允许关掉本次提示。
+  let isLargeDoc = $derived(
+    currentFile.path !== null && currentFile.content.length > LARGE_DOC_THRESHOLD,
+  );
+  let largeDocNotice = $state(true);
+  // 换文件时重新显示提示（新文件可能也是大文档）
+  $effect(() => {
+    void currentFile.path;
+    largeDocNotice = true;
+  });
 
   let currentFileName = $derived(activeTab?.title || null);
   let currentDir = $derived(
@@ -301,6 +314,17 @@
         </button>
         <button class="bar-btn" onclick={keepLocalAndOverwriteDisk}>
           保留我的改动
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if isLargeDoc && largeDocNotice}
+    <div class="large-doc-bar" role="status">
+      <span class="bar-msg">大文档模式：已关闭代码高亮与排版优化，保证编辑流畅</span>
+      <div class="bar-actions">
+        <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
+          知道了
         </button>
       </div>
     </div>
@@ -530,6 +554,20 @@
     background: currentColor;
     color: var(--cathaya-bg);
   }
+
+  /* 大文档模式提示条（PRD §8.1）：中性配色，和"外部修改"的警示条区分开 */
+  .large-doc-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0.5rem 1rem;
+    background: var(--cathaya-surface);
+    color: var(--cathaya-muted);
+    border-bottom: 1px solid var(--cathaya-border);
+    font-size: 0.85rem;
+  }
+  .large-doc-bar .bar-msg { flex: 1; }
 
   /* 主体 */
   .cathaya-body {

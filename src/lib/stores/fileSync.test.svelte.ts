@@ -30,6 +30,8 @@ let listenCount = 0;
 let unlistenCount = 0;
 /** watch_file 被调用的路径顺序 */
 let watchCalls: string[] = [];
+/** write_file 收到的参数（测保存路径用） */
+let writeCalls: { path: string; content: string }[] = [];
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => {
@@ -44,7 +46,14 @@ vi.mock("@tauri-apps/api/core", () => ({
       watchCalls.push(args?.path as string);
       return Promise.resolve();
     }
-    // unwatch_file / load_state / save_state / write_file 都无所谓
+    if (cmd === "write_file") {
+      writeCalls.push({
+        path: args?.path as string,
+        content: args?.content as string,
+      });
+      return Promise.resolve();
+    }
+    // unwatch_file / load_state / save_state 都无所谓
     return Promise.resolve(null);
   },
 }));
@@ -63,7 +72,14 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   confirm: () => Promise.resolve(true),
 }));
 
-import { currentFile, initFileSync } from "./cathaya.svelte";
+import {
+  currentFile,
+  initFileSync,
+  markDirtyTick,
+  commitSerialized,
+  saveFile,
+  registerSerializeFlusher,
+} from "./cathaya.svelte";
 import { tabs } from "./tabs.svelte";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -73,11 +89,13 @@ function resetAll() {
   listenCount = 0;
   unlistenCount = 0;
   watchCalls = [];
+  writeCalls = [];
   tabs.list = [];
   tabs.activeId = null;
   currentFile.path = null;
   currentFile.content = "";
   currentFile.dirty = null;
+  currentFile.dirtyState = false;
 }
 
 describe("initFileSync 快速切标签", () => {
@@ -156,5 +174,58 @@ describe("initFileSync 快速切标签", () => {
     expect(watchCalls.at(-1)).toBe("/b.md");
 
     cleanup();
+  });
+});
+
+// ===== dirty 语义（编辑器性能改造后：dirtyState 实时 + dirty 防抖快照） =====
+
+describe("dirty 语义（markDirtyTick / commitSerialized / saveFile）", () => {
+  beforeEach(resetAll);
+
+  it("markDirtyTick 实时置脏，commitSerialized 更新快照、改回磁盘版清空", () => {
+    currentFile.path = "/a.md";
+    currentFile.content = "磁盘版";
+    tabs.list = [{ id: "T", path: "/a.md", title: "a.md", dirty: false }];
+    tabs.activeId = "T";
+
+    // 每键调用：O(1) 置脏，点亮 tab 小圆点
+    markDirtyTick();
+    expect(currentFile.dirtyState).toBe(true);
+    expect(tabs.list[0].dirty).toBe(true);
+
+    // 防抖序列化后：快照更新为最新内容，脏标志保持
+    commitSerialized("新内容");
+    expect(currentFile.dirty).toBe("新内容");
+    expect(currentFile.dirtyState).toBe(true);
+    expect(tabs.list[0].dirty).toBe(true);
+
+    // 用户把内容改回磁盘版本：快照和脏标志一起清
+    commitSerialized("磁盘版");
+    expect(currentFile.dirty).toBeNull();
+    expect(currentFile.dirtyState).toBe(false);
+    expect(tabs.list[0].dirty).toBe(false);
+  });
+
+  it("saveFile 保存前强制序列化，防抖窗口里的内容不丢", async () => {
+    currentFile.path = "/a.md";
+    currentFile.content = "磁盘版";
+    // 模拟：序列化防抖（300ms）还没跑，dirty 是过期快照
+    currentFile.dirty = "旧快照";
+    currentFile.dirtyState = true;
+    tabs.list = [{ id: "T", path: "/a.md", title: "a.md", dirty: true }];
+    tabs.activeId = "T";
+
+    // 注册假的编辑器 flusher：立即序列化返回"最新内容"
+    registerSerializeFlusher(() => "最新内容");
+
+    await saveFile();
+
+    // 写盘的是编辑器最新内容，不是过期快照
+    expect(writeCalls).toHaveLength(1);
+    expect(writeCalls[0].content).toBe("最新内容");
+    expect(currentFile.content).toBe("最新内容");
+    expect(currentFile.dirty).toBeNull();
+    expect(currentFile.dirtyState).toBe(false);
+    expect(tabs.list[0].dirty).toBe(false);
   });
 });

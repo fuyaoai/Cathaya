@@ -27,15 +27,19 @@ import { common, createLowlight } from "lowlight";
 
 import { MarkdownExtension } from "./markdown";
 
-export function createExtensions(): Extensions {
+export function createExtensions(opts: { largeDoc?: boolean } = {}): Extensions {
+  const { largeDoc = false } = opts;
   return [
     MarkdownExtension,
     StarterKit.configure({
-      codeBlock: false, // 用下面带语法高亮的版本
+      // 大文档模式：启用 StarterKit 自带的普通 CodeBlock（无高亮），
+      // 否则禁用（用下面带语法高亮的 CodeBlockLowlight）
+      codeBlock: largeDoc ? {} : false,
       link: { openOnClick: false, autolink: true },
     }),
     Placeholder.configure({ placeholder: "在这里开始写作…" }),
-    Typography,
+    // 大文档（PRD §8.1）：关掉 Typography 智能排版，只保留基础渲染
+    ...(largeDoc ? [] : [Typography]),
     TaskList,
     TaskItem.configure({ nested: true }),
     Image,
@@ -46,6 +50,9 @@ export function createExtensions(): Extensions {
     TableRow,
     TableHeader,
     TableCell,
-    CodeBlockLowlight.configure({ lowlight: createLowlight(common) }),
+    // lowlight 高亮是大文档的主要开销，降级模式直接不带
+    ...(largeDoc
+      ? []
+      : [CodeBlockLowlight.configure({ lowlight: createLowlight(common) })]),
   ];
 }
