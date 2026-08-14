@@ -112,7 +112,8 @@ pub struct PendingFilesInner {
 pub type PendingFiles = PendingFilesInner;
 
 /// 只接受我们能处理的文件，避免 Finder 里误拖个 .zip 进来。
-/// 文本类（md/txt）走 Markdown 编辑器；html/htm 走只读渲染（HtmlViewer）。
+/// 文本类（md/txt）走 Markdown 编辑器；html/htm 走只读渲染；
+/// pdf 走内嵌查看（PdfViewer，二进制不读内容）。
 pub fn is_supported_file(path: &str) -> bool {
     matches!(
         Path::new(path)
@@ -120,7 +121,7 @@ pub fn is_supported_file(path: &str) -> bool {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .as_deref(),
-        Some("md" | "markdown" | "mdx" | "txt" | "text" | "html" | "htm")
+        Some("md" | "markdown" | "mdx" | "txt" | "text" | "html" | "htm" | "pdf")
     )
 }
 
@@ -962,6 +963,7 @@ mod tests {
         assert!(is_supported_file("/x/a.txt"));
         assert!(is_supported_file("/x/a.html"));
         assert!(is_supported_file("/x/a.HTM"));
+        assert!(is_supported_file("/x/a.pdf"));
         assert!(!is_supported_file("/x/a.zip"));
         assert!(!is_supported_file("/x/无扩展名"));
     }

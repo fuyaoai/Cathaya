@@ -18,11 +18,13 @@
     onClose,
     onShowQuickOpen,
     onShowSettings,
+    onShowExport,
   }: {
     visible?: boolean;
     onClose: () => void;
     onShowQuickOpen: () => void;
     onShowSettings: () => void;
+    onShowExport: () => void;
   } = $props();
 
   type Command = {
@@ -90,6 +92,14 @@
         action: () => {
           onClose();
           onShowSettings();
+        },
+      },
+      {
+        id: "export-pdf",
+        label: "导出 PDF…",
+        action: () => {
+          onClose();
+          onShowExport();
         },
       },
       {

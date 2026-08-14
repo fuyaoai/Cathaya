@@ -30,7 +30,7 @@
         "enable": true,
         "scope": ["**"]
       },
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'",
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src asset: http://asset.localhost blob:; base-uri 'self'; form-action 'none'",
       "capabilities": ["default"]
     }
   },
@@ -74,6 +74,15 @@
         "rank": "Alternate",
         "contentTypes": ["public.html"],
         "mimeType": "text/html"
+      },
+      {
+        "ext": ["pdf"],
+        "name": "PDF Document",
+        "description": "PDF 文档（内嵌查看）",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["com.adobe.pdf"],
+        "mimeType": "application/pdf"
       }
     ],
     "macOS": {

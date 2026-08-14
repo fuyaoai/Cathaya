@@ -6,13 +6,19 @@
 
   import TiptapEditor from "./lib/editor/TiptapEditor.svelte";
   import HtmlViewer from "./lib/editor/HtmlViewer.svelte";
+  import PdfViewer from "./lib/editor/PdfViewer.svelte";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
   import TabBar from "./lib/tabs/TabBar.svelte";
   import QuickOpen from "./lib/search/QuickOpen.svelte";
   import CommandPalette from "./lib/search/CommandPalette.svelte";
   import ToastHost from "./lib/sidebar/ToastHost.svelte";
   import SettingsPanel from "./lib/settings/SettingsPanel.svelte";
+  import ExportDialog from "./lib/export/ExportDialog.svelte";
+  import PrintView from "./lib/export/PrintView.svelte";
+  import { buildExportHtml } from "./lib/export/exportPdf";
+  import { parseFrontMatter } from "./lib/export/templates";
   import Icon from "./lib/ui/Icon.svelte";
+  import { showToast } from "./lib/stores/toast.svelte";
   import { initFileOpen } from "./lib/fileopen";
 
   import {
@@ -25,6 +31,7 @@
     keepLocalAndOverwriteDisk,
     externalChangeNotice,
     initFileSync,
+    getEditorContent,
     LARGE_DOC_THRESHOLD,
   } from "./lib/stores/cathaya.svelte";
   import {
@@ -58,8 +65,10 @@
   // 当前激活标签
   let activeTab = $derived(getActiveTab());
 
-  // HTML 文件走只读渲染（HtmlViewer），其他走 Markdown 编辑器
+  // HTML 文件走只读渲染（HtmlViewer），PDF 走内嵌查看（PdfViewer），
+  // 其他走 Markdown 编辑器
   let isHtmlFile = $derived(activeTab?.path ? /\.html?$/i.test(activeTab.path) : false);
+  let isPdfFile = $derived(activeTab?.path ? /\.pdf$/i.test(activeTab.path) : false);
 
   // 顶栏"打开 .md"按钮
   async function pickAndOpenFile() {
@@ -96,6 +105,32 @@
     settingsVisible = true;
     quickOpenVisible = false;
     commandPaletteVisible = false;
+  }
+
+  // ===== 导出 PDF =====
+
+  let exportVisible = $state(false);
+  let exportHtml = $state<string | null>(null);
+  let exportDefaultTemplate = $state<string | undefined>(undefined);
+
+  function showExport() {
+    // 只对 Markdown 文件开放导出
+    if (!activeTab?.path || /\.(html?|htm|pdf)$/i.test(activeTab.path)) {
+      showToast("导出 PDF 仅支持 Markdown 文件");
+      return;
+    }
+    // md 文件头写了 template 就默认选中它
+    const { meta } = parseFrontMatter(getEditorContent() ?? currentFile.content);
+    exportDefaultTemplate = meta.template;
+    exportVisible = true;
+  }
+
+  function handleExport(templateId: string) {
+    exportVisible = false;
+    if (!currentFile.path) return;
+    // 导出用编辑器最新内容（防抖窗口里的几键不丢）
+    const content = getEditorContent() ?? currentFile.content;
+    exportHtml = buildExportHtml(content, currentFile.path, templateId);
   }
 
   function showQuickOpen() {
@@ -387,7 +422,9 @@
 
     <section class="cathaya-content">
       {#if activeTab && activeTab.path}
-        {#if isHtmlFile}
+        {#if isPdfFile}
+          <PdfViewer />
+        {:else if isHtmlFile}
           <HtmlViewer />
         {:else}
           <TiptapEditor />
@@ -456,8 +493,18 @@
   onClose={closeOverlays}
   onShowQuickOpen={showQuickOpen}
   onShowSettings={showSettings}
+  onShowExport={showExport}
 />
 <SettingsPanel visible={settingsVisible} onClose={() => (settingsVisible = false)} />
+<ExportDialog
+  visible={exportVisible}
+  defaultTemplate={exportDefaultTemplate}
+  onClose={() => (exportVisible = false)}
+  onExport={handleExport}
+/>
+{#if exportHtml}
+  <PrintView html={exportHtml} onDone={() => (exportHtml = null)} />
+{/if}
 <ToastHost />
 
 <style>

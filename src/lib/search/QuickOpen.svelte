@@ -82,7 +82,8 @@
           entry.extension === "markdown" ||
           entry.extension === "mdx" ||
           entry.extension === "html" ||
-          entry.extension === "htm"
+          entry.extension === "htm" ||
+          entry.extension === "pdf"
         ) {
           out.push({
             name: entry.name,
