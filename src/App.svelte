@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open, confirm } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onMount, onDestroy } from "svelte";
 
   import TiptapEditor from "./lib/editor/TiptapEditor.svelte";
@@ -208,17 +210,58 @@
   }
 
   let disposeFileOpen: (() => void) | null = null;
+  let disposeBeforeClose: UnlistenFn | null = null;
+  // 关窗流程防重入：保存完成前用户再点关闭，忽略第二次事件
+  let closing = false;
+
+  /**
+   * 关窗落盘（防丢字）：Rust 拦截了 CloseRequested 并推 cathaya://before-close。
+   * 这里把未保存内容落盘，成功（或用户确认放弃）后调 close_ready 真正关窗。
+   *
+   * 为什么必须这么做：自动保存是 1.5s 防抖，最后几秒敲的字还没落盘，
+   * beforeunload 在 Tauri 里不可靠（窗口销毁不保证触发）——不拦截的话
+   * 这些内容就真的丢了。
+   */
+  async function handleBeforeClose(): Promise<void> {
+    if (closing) return;
+    closing = true;
+    // 落盘当前文件（无改动时 saveFile 直接返回）
+    await saveFile();
+    if (currentFile.dirtyState) {
+      // 保存失败：内容还在内存里，问用户是否放弃（PRD：只有落盘失败才问）
+      const ok = await confirm(
+        "改动没能保存成功，关闭会丢失。仍然关闭？",
+        {
+          title: "未保存的改动",
+          kind: "warning",
+          okLabel: "仍然关闭",
+          cancelLabel: "取消",
+        },
+      );
+      if (!ok) {
+        closing = false;
+        return; // 取消关闭，窗口保持
+      }
+    }
+    await invoke("close_ready");
+  }
 
   onMount(() => {
     window.addEventListener("keydown", handleKeydown);
     window.addEventListener("beforeunload", handleBeforeUnload);
     disposeFileOpen = initFileOpen();
+    void (async () => {
+      disposeBeforeClose = await listen("cathaya://before-close", () => {
+        void handleBeforeClose();
+      });
+    })();
   });
 
   onDestroy(() => {
     window.removeEventListener("keydown", handleKeydown);
     window.removeEventListener("beforeunload", handleBeforeUnload);
     disposeFileOpen?.();
+    disposeBeforeClose?.();
     cleanup();
   });
 

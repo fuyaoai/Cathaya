@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use cathaya_lib::{
-    copy_file_inner, create_dir_inner, create_file_inner, create_watcher, delete_path_inner,
-    list_dir_inner, load_state_inner, open_trash_inner, queue_pending_files, read_md_file,
-    rename_path_inner, reveal_in_finder_inner, save_state_inner, search_content_in_dirs,
-    trash_path_inner, write_md_file, ContentMatch, DirListing, FileChangeEvent, FilePayload,
-    PendingFiles, WatcherState,
+    copy_file_inner, create_dir_inner, create_dir_watcher, create_file_inner, create_watcher,
+    delete_path_inner, list_dir_inner, load_state_inner, open_trash_inner, queue_pending_files,
+    read_md_file, rename_path_inner, reveal_in_finder_inner, save_state_inner,
+    search_content_in_dirs, trash_path_inner, write_md_file, ContentMatch, DirChangedEvent,
+    DirListing, DirWatcherState, FileChangeEvent, FilePayload, PendingFiles, WatcherState,
 };
 
 /// 调试日志：只在 debug 构建输出。
@@ -31,6 +31,9 @@ macro_rules! dprintln {
 
 /// 后端 → 前端：「有文件要打开，来 take」
 const OPEN_FILES_EVENT: &str = "cathaya://open-files";
+
+/// 后端 → 前端：「窗口要关了，先把未保存的落盘」
+const BEFORE_CLOSE_EVENT: &str = "cathaya://before-close";
 
 // ===== 文件 IO =====
 //
@@ -103,6 +106,43 @@ fn unwatch_file(state: State<'_, WatcherState>) -> Result<(), String> {
     let mut guard = state.current.lock().unwrap();
     *guard = None;
     Ok(())
+}
+
+// ===== 目录监听（PRD §5.2：Finder 改动 → 侧边栏自动刷新） =====
+
+/// 设置/重建已导入文件夹的递归监听。
+/// 前端在文件夹列表变化（导入/移出）后调用；内部重建整个 watcher。
+#[tauri::command]
+fn watch_folders(
+    app: AppHandle,
+    state: State<'_, DirWatcherState>,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    {
+        // drop 旧 watcher（重建，避免监听旧文件夹）
+        let mut guard = state.watcher.lock().unwrap();
+        *guard = None;
+    }
+
+    let app_clone = app.clone();
+    let watcher = create_dir_watcher(&paths, move |event: DirChangedEvent| {
+        let _ = app_clone.emit("dir-changed", event);
+    })?;
+
+    {
+        let mut guard = state.watcher.lock().unwrap();
+        *guard = Some(watcher);
+    }
+    Ok(())
+}
+
+// ===== 关窗落盘 =====
+
+/// 前端保存完成（或用户确认放弃）后调用：真正销毁窗口。
+/// 正常关闭流程：CloseRequested → 拦截 → 前端落盘 → close_ready → destroy。
+#[tauri::command]
+fn close_ready(window: tauri::Window) -> Result<(), String> {
+    window.destroy().map_err(|e| e.to_string())
 }
 
 // ===== 文件系统操作 =====
@@ -216,11 +256,24 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(WatcherState::default())
         .manage(PendingFiles::default())
+        .manage(DirWatcherState::default())
+        .on_window_event(|window, event| {
+            // 关窗落盘（防丢字）：拦截 CloseRequested，让前端把未保存内容
+            // 落盘之后再真正关窗。macOS 上 ⌘Q 也会关闭窗口 → 同样走到这里。
+            // 前端流程：收到 cathaya://before-close → saveFile → 失败则确认 →
+            // invoke close_ready → window.destroy()（destroy 不再触发本事件）。
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.emit(BEFORE_CLOSE_EVENT, ());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             read_file,
             write_file,
             watch_file,
             unwatch_file,
+            watch_folders,
+            close_ready,
             list_dir,
             create_dir,
             create_file,

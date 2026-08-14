@@ -8,6 +8,7 @@
 // 全部走 Rust 端 load_state / save_state，原子写
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 // ===== 数据结构 =====
 
@@ -227,11 +228,13 @@ export async function addFolder(path: string): Promise<void> {
   }
   // 默认展开（等加载完再展开，避免"展开但空"）
   if (!sidebar.expanded.has(path)) await toggleExpanded(path);
+  syncDirWatcher();
 }
 
 export function removeFolder(path: string): void {
   sidebar.folders = sidebar.folders.filter((f) => f !== path);
   persistFolders();
+  syncDirWatcher();
 }
 
 /**
@@ -447,6 +450,58 @@ export async function revealInFinder(path: string): Promise<void> {
 
 // ===== 初始化 =====
 
+// ===== 目录监听（PRD §5.2：Finder 改动 → 侧边栏自动刷新） =====
+//
+// Rust 端 notify 递归监听已导入的文件夹，新建/删除/改名通过 "dir-changed"
+// 事件推过来。前端收到后失效相关缓存 + fsVersion++，flattenTree 的 derived
+// 自动重算，侧边栏和搜索结果跟着刷新——不再需要重启才看到 Finder 里的改动。
+
+/** dir-changed 监听是否已注册（只注册一次，活到进程结束） */
+let dirListenerReady: Promise<void> | null = null;
+
+let dirChangeTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingDirs: string[] = [];
+
+/** 和 Rust 侧 IGNORED_DIR_SEGMENTS 保持一致的前端过滤（兜底双保险） */
+function shouldIgnoreDirChange(path: string): boolean {
+  if (path.endsWith(".tmp")) return true;
+  const segments = path.split("/");
+  return segments.some((s) =>
+    [".git", "node_modules", ".obsidian", ".Trash"].includes(s),
+  );
+}
+
+async function handleDirChanged(payload: { path: string; kind: string }): Promise<void> {
+  if (shouldIgnoreDirChange(payload.path)) return;
+  // 高频事件（git checkout、批量拷贝）合并成一次刷新，避免每事件都重算树
+  pendingDirs.push(payload.path);
+  if (dirChangeTimer) clearTimeout(dirChangeTimer);
+  dirChangeTimer = setTimeout(() => {
+    dirChangeTimer = null;
+    const dirs = pendingDirs;
+    pendingDirs = [];
+    markDirty(...dirs);
+  }, 200);
+}
+
+/** 把当前文件夹列表同步给 Rust 的递归监听器（fire-and-forget） */
+function syncDirWatcher(): void {
+  void invoke("watch_folders", { paths: sidebar.folders }).catch(() => {
+    // 监听失败不影响主功能，侧边栏只是不自动刷新
+  });
+}
+
+function ensureDirListener(): void {
+  if (dirListenerReady) return;
+  dirListenerReady = listen<{ path: string; kind: string }>("dir-changed", (e) => {
+    void handleDirChanged(e.payload);
+  }).then(() => {
+    syncDirWatcher();
+  });
+}
+
 export async function initSidebar(): Promise<void> {
   await loadPersistedState();
+  ensureDirListener();
+  syncDirWatcher();
 }
