@@ -17,7 +17,8 @@
     | "xmark"
     | "tree"
     | "warning"
-    | "pencil";
+    | "pencil"
+    | "link";
 
   let {
     name,
@@ -79,5 +80,11 @@
     <path
       d="M10.9 2.1a1.1 1.1 0 0 1 1.6 0l1.4 1.4a1.1 1.1 0 0 1 0 1.6L5.7 13.3l-3 .8.8-3z"
     />
+  {:else if name === "link"}
+    <!-- 链环（feather link 缩放到 16 网格）——符号链接的 🔗 标记 -->
+    <g transform="translate(-4 -4)">
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </g>
   {/if}
 </svg>

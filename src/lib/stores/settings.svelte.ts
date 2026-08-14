@@ -20,12 +20,15 @@ export type Settings = {
   showFilePath: boolean;
   /** 多标签页。关掉 = 一次只显示一个文件 */
   useTabs: boolean;
+  /** 跟随符号链接（PRD §3.1.3-A ⑤）。关掉 = 链接目录不展开 */
+  followSymlinks: boolean;
 };
 
 const DEFAULTS: Settings = {
   showBrand: true,
   showFilePath: true,
   useTabs: true,
+  followSymlinks: true,
 };
 
 export const settings = $state<Settings>({ ...DEFAULTS });
@@ -37,6 +40,7 @@ export async function initSettings(): Promise<void> {
       settings.showBrand = s.showBrand ?? DEFAULTS.showBrand;
       settings.showFilePath = s.showFilePath ?? DEFAULTS.showFilePath;
       settings.useTabs = s.useTabs ?? DEFAULTS.useTabs;
+      settings.followSymlinks = s.followSymlinks ?? DEFAULTS.followSymlinks;
     }
   } catch (e) {
     // 读不出来就用默认值，不该因为设置文件坏了就打不开 app

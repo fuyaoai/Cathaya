@@ -4,7 +4,14 @@
 // 范围选需要知道"从 A 到 B 之间有哪些项"，虚拟滚动需要知道"总共多少项、第 i 项是什么"。
 // 拉平后两者都从这同一个数组读。
 
-import { sidebar, fsVersion, baseName, type DirEntry, type DirListing } from "../stores/sidebar.svelte";
+import {
+  sidebar,
+  fsVersion,
+  baseName,
+  type DirEntry,
+  type DirListing,
+} from "../stores/sidebar.svelte";
+import { settings } from "../stores/settings.svelte";
 
 export type FlatRow = {
   path: string;
@@ -14,6 +21,14 @@ export type FlatRow = {
   isTopLevel: boolean;
   /** 加载失败的目录：这一行是错误占位（path 以 __error__@ 开头） */
   error?: string;
+  /** 是否符号链接（PRD §3.1.3-A ⑤） */
+  isSymlink?: boolean;
+  /** 链接目标（Rust canonicalize 后的真实路径） */
+  linkTarget?: string | null;
+  /** 链接断链（目标不存在） */
+  linkBroken?: boolean;
+  /** 展开时发现环（目标已在祖先链里）——这一行不展开，标 🔁 */
+  linkLoop?: boolean;
 };
 
 // 只显示我们能打开的文本文件，其余（图片、zip…）先不列，避免噪音
@@ -55,7 +70,9 @@ export function useFlatFolders(): () => FlatRow[] {
         isTopLevel: true,
       });
       if (sidebar.expanded.has(rootPath)) {
-        walk(rootPath, 1, rows);
+        // ancestors = 当前展开链上各目录的"真实身份"（普通目录=自身路径，
+        // 链接目录=目标真实路径）。环检测靠它。
+        walk(rootPath, 1, rows, new Set([rootPath]));
       }
     }
     return rows;
@@ -63,7 +80,12 @@ export function useFlatFolders(): () => FlatRow[] {
   return () => rows;
 }
 
-function walk(parentPath: string, depth: number, rows: FlatRow[]): void {
+function walk(
+  parentPath: string,
+  depth: number,
+  rows: FlatRow[],
+  ancestors: Set<string>,
+): void {
   // 超过上限的层不再展开。walk 的 depth 是 parentPath 的层级（根目录子项从 1 起），
   // depth > MAX_TREE_DEPTH 意味着已经比"允许的最深层"还深一层。
   if (depth > MAX_TREE_DEPTH) return;
@@ -85,18 +107,34 @@ function walk(parentPath: string, depth: number, rows: FlatRow[]): void {
   }
 
   for (const entry of listing.entries) {
-    if (!entry.is_dir && !isShownFile(entry)) continue;
+    // symlink 一律显示（断链的、指向非文本的也要让用户看到并标记——它存在于
+    // 文件系统里，藏起来会让人以为文件丢了）；普通文件才按可打开扩展名过滤。
+    if (!entry.is_dir && !isShownFile(entry) && !entry.is_symlink) continue;
 
-    rows.push({
+    const row: FlatRow = {
       path: entry.path,
       name: entry.name,
       isDir: entry.is_dir,
       depth,
       isTopLevel: false,
-    });
+      isSymlink: entry.is_symlink,
+      linkTarget: entry.link_target,
+      linkBroken: entry.link_broken,
+    };
+    rows.push(row);
 
-    if (entry.is_dir && sidebar.expanded.has(entry.path)) {
-      walk(entry.path, depth + 1, rows);
+    // 展开条件：目录 + 用户展开了 + （设置开着，或它不是链接）
+    const shouldFollow = settings.followSymlinks || !entry.is_symlink;
+    if (entry.is_dir && sidebar.expanded.has(entry.path) && shouldFollow) {
+      // 防环（PRD §3.1.3-A ⑤）：链接的目标目录已经在祖先链里 → 环。
+      // 再展开就会无限回到链上某一点，标 🔁 并停在这里。
+      if (entry.is_symlink && entry.link_target && ancestors.has(entry.link_target)) {
+        row.linkLoop = true;
+        continue;
+      }
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(entry.is_symlink ? (entry.link_target ?? entry.path) : entry.path);
+      walk(entry.path, depth + 1, rows, nextAncestors);
     }
   }
 }

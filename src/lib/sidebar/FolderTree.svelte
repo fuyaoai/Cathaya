@@ -44,7 +44,7 @@
   import VirtualList from "./VirtualList.svelte";
   import Icon from "../ui/Icon.svelte";
   import { SEP, type MenuItem } from "./menu";
-  import { useFlatFolders, insertCreatingRow, SHOWN_EXT } from "./flattenTree.svelte";
+  import { useFlatFolders, insertCreatingRow, SHOWN_EXT, type FlatRow } from "./flattenTree.svelte";
   import { foldersBulkMenu } from "./BulkMenu";
   import {
     doCopy,
@@ -267,6 +267,26 @@
   let displayRows = $derived(insertCreatingRow(flatRows, creating));
 </script>
 
+{#snippet linkMark(item: FlatRow)}
+  <!-- 符号链接状态标记（PRD §3.1.3-A ⑤）：🔗 链接 / 🔁 循环 / ⛓️ 断链 -->
+  {#if item.linkLoop}
+    <span class="link-mark loop" title="循环链接：目标指向它的某个祖先目录">
+      🔁
+    </span>
+  {:else if item.isSymlink && item.linkBroken}
+    <span class="link-mark broken" title="链接已断：目标不存在">
+      ⛓️
+    </span>
+  {:else if item.isSymlink}
+    <span
+      class="link-mark"
+      title={item.linkTarget ? `链接到 ${item.linkTarget}` : "符号链接"}
+    >
+      <Icon name="link" size={10} />
+    </span>
+  {/if}
+{/snippet}
+
 <div class="folder-tree">
   <VirtualList items={displayRows} rowHeight={ROW_HEIGHT}>
     {#snippet children(item, index)}
@@ -390,6 +410,7 @@
             class:selected
             class:current-file={isCurrentFile}
             class:on-path={isOnPath}
+            class:loop={item.linkLoop}
             style="padding-left: calc(0.4rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
@@ -419,6 +440,7 @@
             </span>
             <span class="icon"><Icon name="folder" size={13} /></span>
             <span class="name">{item.name}</span>
+            {@render linkMark(item)}
           </button>
         {/if}
       {:else}
@@ -448,6 +470,7 @@
             class="entry file"
             class:selected
             class:current-file={isCurrentFile}
+            class:broken={item.linkBroken}
             style="padding-left: calc(0.4rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
@@ -474,6 +497,7 @@
             {/if}
             <span class="chevron placeholder">·</span>
             <span class="name">{item.name}</span>
+            {@render linkMark(item)}
           </button>
         {/if}
       {/if}
@@ -620,6 +644,35 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* 符号链接状态标记（PRD §3.1.3-A ⑤） */
+  .link-mark {
+    margin-left: 0.25rem;
+    font-size: 0.75em;
+    opacity: 0.55;
+    flex-shrink: 0;
+    line-height: 1;
+  }
+
+  .link-mark.loop {
+    color: #d97706;
+    opacity: 0.95;
+  }
+
+  .link-mark.broken {
+    color: var(--cathaya-muted);
+    opacity: 0.7;
+  }
+
+  /* 断链/循环的整行置灰或标橙 */
+  .entry.broken .name {
+    color: var(--cathaya-muted);
+    font-style: italic;
+  }
+
+  .entry.loop .name {
+    color: #d97706;
   }
 
   .checkbox {

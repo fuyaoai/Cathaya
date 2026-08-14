@@ -50,6 +50,12 @@ pub struct DirEntry {
     pub size: u64,
     pub modified: Option<i64>, // unix timestamp seconds
     pub extension: Option<String>,
+    /// 是否符号链接（PRD §3.1.3-A ⑤）
+    pub is_symlink: bool,
+    /// 链接目标（canonicalize 后的真实路径；断链为 None）
+    pub link_target: Option<String>,
+    /// 链接是否断链（目标不存在）
+    pub link_broken: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -339,7 +345,6 @@ pub fn list_dir_inner(path: &str) -> DirListing {
     match read_dir_result {
         Ok(dir) => {
             for entry in dir.flatten() {
-                let metadata = entry.metadata().ok();
                 let name = entry.file_name().to_string_lossy().to_string();
                 // 跳过隐藏文件
                 if name.starts_with('.') {
@@ -347,13 +352,51 @@ pub fn list_dir_inner(path: &str) -> DirListing {
                 }
                 let entry_path = entry.path();
                 let entry_path_str = entry_path.to_string_lossy().to_string();
-                let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-                let modified = metadata
+
+                // 符号链接识别（PRD §3.1.3-A ⑤）：
+                //   symlink_metadata 不跟随链接（拿到链接本身），metadata 跟随
+                //   （拿到目标）。先判断是不是链接，是链接再看目标状态。
+                let sym_meta = fs::symlink_metadata(&entry_path).ok();
+                let is_symlink = sym_meta
                     .as_ref()
-                    .and_then(|m| m.modified().ok())
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs() as i64);
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false);
+
+                let (is_dir, size, modified) = if is_symlink {
+                    // 链接：跟随目标。目标存在 → 按目标判断目录/大小；
+                    // 目标不存在（断链）→ 当"文件"处理（不可展开）。
+                    // 注意必须用 fs::metadata（DirEntry::metadata 不跟随链接）。
+                    let target_meta = fs::metadata(&entry_path).ok();
+                    let m = target_meta.as_ref();
+                    (
+                        m.map(|x| x.is_dir()).unwrap_or(false),
+                        m.map(|x| x.len()).unwrap_or(0),
+                        m.and_then(|x| x.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs() as i64),
+                    )
+                } else {
+                    let m = sym_meta.as_ref();
+                    (
+                        m.map(|x| x.is_dir()).unwrap_or(false),
+                        m.map(|x| x.len()).unwrap_or(0),
+                        m.and_then(|x| x.modified().ok())
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs() as i64),
+                    )
+                };
+
+                // 链接目标用 canonicalize（真实路径）——前端靠它做环检测
+                // 和"同一真实路径只展开一次"（PRD §3.1.3-A ⑤）。
+                let (link_target, link_broken) = if is_symlink {
+                    match fs::canonicalize(&entry_path) {
+                        Ok(real) => (Some(real.to_string_lossy().to_string()), false),
+                        Err(_) => (None, true), // 断链
+                    }
+                } else {
+                    (None, false)
+                };
+
                 let extension = if !is_dir {
                     entry_path
                         .extension()
@@ -370,6 +413,9 @@ pub fn list_dir_inner(path: &str) -> DirListing {
                     size,
                     modified,
                     extension,
+                    is_symlink,
+                    link_target,
+                    link_broken,
                 });
             }
             // 排序：文件夹在前，文件在后，各自按名称
@@ -486,7 +532,13 @@ pub fn search_content_in_dirs(
                     continue;
                 }
                 let path_str = path.to_string_lossy().to_string();
-                let count = per_file_counts.entry(path_str.clone()).or_insert(0);
+                // 每文件条数按**真实路径**计（PRD §5.2：同一真实路径只处理一次）：
+                // 两个符号链接指向同一个文件时，不能各算各的额度，否则环里
+                // 的同一个文件会被反复搜到刷屏。
+                let file_key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let count = per_file_counts
+                    .entry(file_key.to_string_lossy().to_string())
+                    .or_insert(0);
                 if *count >= 3 {
                     continue;
                 }
@@ -867,6 +919,51 @@ mod tests {
         assert!(listing.error.is_none());
         let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["zzz", "a.md", "b.md"], "排序或隐藏文件处理不对");
+    }
+
+    /// 符号链接识别（PRD §3.1.3-A ⑤）：目录链接、文件链接、断链三种都认。
+    #[cfg(unix)]
+    #[test]
+    fn list_dir_marks_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let d = TmpDir::new("symlink");
+        fs::create_dir(d.join("真实目录")).unwrap();
+        fs::write(d.join("真实文件.md"), "x").unwrap();
+        // 三种链接：指向目录、指向文件、指向不存在（断链）
+        symlink(d.join("真实目录"), d.join("链接目录")).unwrap();
+        symlink(d.join("真实文件.md"), d.join("链接文件.md")).unwrap();
+        symlink(d.join("不存在"), d.join("断链")).unwrap();
+
+        let listing = list_dir_inner(&d.0.to_string_lossy());
+        let by_name = |n: &str| listing.entries.iter().find(|e| e.name == n).unwrap();
+
+        // 目录链接：is_dir 跟随目标（true），link_target 是真实目录的 canonical
+        let dir_link = by_name("链接目录");
+        assert!(dir_link.is_symlink);
+        assert!(dir_link.is_dir, "目录链接的 is_dir 应该跟随目标");
+        assert!(!dir_link.link_broken);
+        assert_eq!(
+            dir_link.link_target.as_deref(),
+            Some(fs::canonicalize(d.join("真实目录")).unwrap().to_str().unwrap())
+        );
+
+        // 文件链接：is_dir false
+        let file_link = by_name("链接文件.md");
+        assert!(file_link.is_symlink);
+        assert!(!file_link.is_dir);
+        assert!(!file_link.link_broken);
+
+        // 断链：link_broken true，link_target None，当文件处理（不可展开）
+        let broken = by_name("断链");
+        assert!(broken.is_symlink);
+        assert!(broken.link_broken, "目标不存在的链接必须标断链");
+        assert!(broken.link_target.is_none());
+        assert!(!broken.is_dir);
+
+        // 普通条目不是链接
+        assert!(!by_name("真实目录").is_symlink);
+        assert!(!by_name("真实文件.md").is_symlink);
     }
 
     /// 这个测试钉住两件事，都是 2026-08-07 实测出来的：
