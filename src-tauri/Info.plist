@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		macOS 11+ 访问「桌面 / 文稿 / 下载」必须声明 usage description，
+		否则 TCC 会直接拒绝（连授权弹窗都不弹）——Cathaya 保存到这些目录
+		会静默失败成 "Operation not permitted"。这些 key 让系统在首次访问时
+		弹出带说明的授权框。对发布版 .app 生效；dev 模式（裸二进制）不读
+		Info.plist，需要给启动它的终端授权。
+	-->
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Cathaya 需要访问「桌面」文件夹，用来打开和保存你的 Markdown 文件。</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Cathaya 需要访问「文稿」文件夹，用来打开和保存你的 Markdown 文件。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Cathaya 需要访问「下载」文件夹，用来打开和保存你的 Markdown 文件。</string>
+</dict>
+</plist>

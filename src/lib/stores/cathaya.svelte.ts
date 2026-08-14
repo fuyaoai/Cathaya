@@ -212,6 +212,25 @@ async function handleFileChanged(payload: { path: string; kind: string }): Promi
 
 // ===== 公共 API =====
 
+/**
+ * 把后端返回的保存错误翻译成用户看得懂的话。
+ *
+ * 重点识别 macOS TCC 权限拒绝（"Operation not permitted"）：Cathaya 访问
+ * 桌面/文稿/下载这些受保护目录，如果没授权会静默 EPERM——直接甩一行
+ * "保存失败: ... not permitted" 用户不知道去哪修。给出明确的指引。
+ */
+function friendlySaveError(err: unknown): string {
+  const s = String(err);
+  if (/not permitted|permission denied|eperm|eacces/i.test(s)) {
+    return (
+      "保存失败：没有写入权限（macOS 隐私保护）。" +
+      "请到「系统设置 → 隐私与安全性 → 完全磁盘访问」勾选你的终端，" +
+      "或把文件移到其他文件夹后重试"
+    );
+  }
+  return `保存失败: ${s}`;
+}
+
 export async function saveFile(): Promise<void> {
   if (!currentFile.path || currentFile.dirty === null) return;
 
@@ -237,7 +256,7 @@ export async function saveFile(): Promise<void> {
     }, 3000);
   } catch (err) {
     saveStatus.state = "error";
-    saveStatus.message = `保存失败: ${err}`;
+    saveStatus.message = friendlySaveError(err);
   }
 }
 
