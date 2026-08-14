@@ -9,9 +9,10 @@
     - 这一切和 ⌘\（整条侧边栏收掉）正交
 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
 
   import {
     sidebar,
@@ -31,18 +32,56 @@
   import { currentFile } from "../stores/cathaya.svelte";
   import { openFileInTab, newTab } from "../stores/tabs.svelte";
   import { settings } from "../stores/settings.svelte";
+  import {
+    selection,
+    toggleSelect,
+    rangeSelect,
+    selectAll,
+    clearSelection,
+    isSelected,
+    setActiveRegion,
+    setMode,
+    setSidebarFocused,
+    checkboxToggle,
+  } from "../stores/selection.svelte";
   import FolderTree from "./FolderTree.svelte";
   import ContextMenu from "./ContextMenu.svelte";
   import InlineInput from "./InlineInput.svelte";
+  import VirtualList from "./VirtualList.svelte";
   import { SEP, type MenuItem } from "./menu";
   import { doCopy, doDeletePermanently, doMoveTo, doRename, doTrash } from "./fileops";
+  import { recentBulkMenu, foldersBulkMenu } from "./BulkMenu";
 
   onMount(() => {
     initSidebar();
+    window.addEventListener("keydown", onSidebarKeydown);
   });
+
+  onDestroy(() => {
+    window.removeEventListener("keydown", onSidebarKeydown);
+  });
+
+  function onSidebarFocusIn() {
+    setSidebarFocused(true);
+  }
+
+  function onSidebarFocusOut() {
+    // 延迟检查，让新的焦点先落定
+    setTimeout(() => {
+      const sidebarEl = bodyEl?.closest(".sidebar");
+      const active = document.activeElement;
+      if (!sidebarEl || !active || !sidebarEl.contains(active)) {
+        setSidebarFocused(false);
+      }
+    }, 0);
+  }
+
+  const RECENT_ROW_HEIGHT = 44;
 
   // 都展开才需要分隔线
   let bothExpanded = $derived(!sidebar.recentCollapsed && !sidebar.foldersCollapsed);
+
+  // sidebarFocused 存在 selection store 里，FolderTree 也要用
 
   // ===== 分隔线拖拽 =====
 
@@ -130,7 +169,7 @@
 
   function recentSectionMenu(e: MouseEvent) {
     openMenuUnderButton(e, [
-      { label: "批量管理…", disabled: true, onClick: soon("批量管理") },
+      { label: "批量管理…", onClick: () => setMode("recent", true) },
       SEP,
       {
         label: "清空最近列表",
@@ -147,13 +186,13 @@
       multiple: false,
       title: "选择文件夹",
     });
-    if (typeof selected === "string") addFolder(selected);
+    if (typeof selected === "string") await addFolder(selected);
   }
 
   function foldersSectionMenu(e: MouseEvent) {
     openMenuUnderButton(e, [
       { label: "导入文件夹…", shortcut: "⌘⇧O", onClick: () => void pickFolder() },
-      { label: "批量管理…", disabled: true, onClick: soon("批量管理") },
+      { label: "批量管理…", onClick: () => setMode("folders", true) },
     ]);
   }
 
@@ -162,6 +201,13 @@
   let renamingPath = $state<string | null>(null);
 
   function recentItemMenu(e: MouseEvent, path: string) {
+    // 命中已选项且本区有选中时出批量菜单
+    if (selection.recent.selected.size > 0 && selection.recent.selected.has(path)) {
+      openMenuFromEvent(e, recentBulkMenu());
+      return;
+    }
+    // 否则清空选中，出单条菜单
+    clearSelection("recent");
     const pinned = sidebar.recent.find((r) => r.path === path)?.pinned ?? false;
     openMenuFromEvent(e, [
       { label: "打开", onClick: () => openFileInTab(path) },
@@ -237,6 +283,49 @@
     }
   }
 
+  // ===== 选中态：⌘A 全选 / Esc 清空 =====
+  //
+  // 挂在 window 上，但只在焦点位于侧边栏内时生效，
+  // 否则 ⌘A 应该全选编辑器内容（由 App.svelte 处理）。
+  function onSidebarKeydown(e: KeyboardEvent) {
+    if (!selection.sidebarFocused) return;
+
+    const cmd = e.metaKey || e.ctrlKey;
+
+    if (cmd && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      if (selection.lastActiveRegion === "recent") {
+        selectAll("recent", sidebar.recent.map((r) => r.path));
+      } else {
+        selectAll("folders", sidebar.folderFlatPaths);
+      }
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      clearSelection("recent");
+      clearSelection("folders");
+    }
+  }
+
+  // 最近列表的点击（带选中态）
+  // 批量管理模式下：点击行只切换选中，不打开文件
+  function onRecentClick(e: MouseEvent, path: string) {
+    setActiveRegion("recent");
+    if (selection.recent.mode) {
+      checkboxToggle("recent", path);
+      return;
+    }
+    const cmd = e.metaKey || e.ctrlKey;
+    if (e.shiftKey) {
+      rangeSelect("recent", path, sidebar.recent.map((r) => r.path));
+    } else {
+      toggleSelect("recent", path, cmd);
+    }
+    void openFileInTab(path);
+  }
+
   function formatTime(ts: number): string {
     const diff = Date.now() - ts;
     const m = Math.floor(diff / 60000);
@@ -252,7 +341,12 @@
   let unpinnedCount = $derived(sidebar.recent.filter((r) => !r.pinned).length);
 </script>
 
-<aside class="sidebar" class:collapsed={sidebar.collapsed}>
+<aside
+  class="sidebar"
+  class:collapsed={sidebar.collapsed}
+  onfocusin={onSidebarFocusIn}
+  onfocusout={onSidebarFocusOut}
+>
   {#if !sidebar.collapsed}
     <div class="sidebar-body" bind:this={bodyEl} class:dragging>
       <!-- ===== 区域 1：最近 ===== -->
@@ -274,45 +368,73 @@
               <span class="count">{sidebar.recent.length}</span>
             {/if}
           </button>
+          {#if selection.recent.mode}
+            <button class="cancel-batch" onclick={() => setMode("recent", false)} title="取消多选">取消多选</button>
+          {/if}
           <button class="dots" onclick={recentSectionMenu} title="更多操作">⋯</button>
         </header>
 
         {#if !sidebar.recentCollapsed}
-          <div class="pane-scroll">
+          <div class="pane-scroll pane-scroll-virtual">
             {#if sidebar.recent.length === 0}
               <div class="empty">暂无最近文件</div>
             {:else}
-              <ul class="recent-list">
-                {#each sidebar.recent as r (r.path)}
-                  <li>
-                    {#if renamingPath === r.path}
-                      <div class="row renaming">
-                        <span class="icon">📄</span>
-                        <InlineInput
-                          initialValue={r.name}
-                          onCommit={(v) => void commitRename(r.path, v)}
-                          onCancel={() => (renamingPath = null)}
+              <VirtualList items={sidebar.recent} rowHeight={RECENT_ROW_HEIGHT}>
+                {#snippet children(r)}
+                  {@const selected = isSelected("recent", r.path)}
+                  {@const isCurrent = currentFile.path === r.path}
+                  {#if renamingPath === r.path}
+                    <div
+                      class="row renaming"
+                      class:selected
+                      class:current-file={isCurrent}
+                    >
+                      {#if selection.recent.mode}
+                        <input
+                          type="checkbox"
+                          class="checkbox"
+                          checked={selected}
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            checkboxToggle("recent", r.path);
+                          }}
                         />
-                      </div>
-                    {:else}
-                      <button
-                        class="row recent-item"
-                        class:active={currentFile.path === r.path}
-                        onclick={() => openFileInTab(r.path)}
-                        oncontextmenu={(e) => recentItemMenu(e, r.path)}
-                        onkeydown={(e) => recentItemKeydown(e, r.path)}
-                        title={r.path}
-                      >
-                        <span class="icon">{r.pinned ? "📌" : "📄"}</span>
-                        <span class="info">
-                          <span class="name">{r.name}</span>
-                          <span class="meta">{formatTime(r.openedAt)}</span>
-                        </span>
-                      </button>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
+                      {/if}
+                      <InlineInput
+                        initialValue={r.name}
+                        onCommit={(v) => void commitRename(r.path, v)}
+                        onCancel={() => (renamingPath = null)}
+                      />
+                    </div>
+                  {:else}
+                    <button
+                      class="row recent-item"
+                      class:selected
+                      class:current-file={isCurrent}
+                      onclick={(e) => onRecentClick(e, r.path)}
+                      oncontextmenu={(e) => recentItemMenu(e, r.path)}
+                      onkeydown={(e) => recentItemKeydown(e, r.path)}
+                      title={r.path}
+                    >
+                      {#if selection.recent.mode}
+                        <input
+                          type="checkbox"
+                          class="checkbox"
+                          checked={selected}
+                          onclick={(e) => {
+                            e.stopPropagation();
+                            checkboxToggle("recent", r.path);
+                          }}
+                        />
+                      {/if}
+                      <span class="info">
+                        <span class="name">{r.name}</span>
+                        <span class="meta">{formatTime(r.openedAt)}</span>
+                      </span>
+                    </button>
+                  {/if}
+                {/snippet}
+              </VirtualList>
             {/if}
           </div>
         {/if}
@@ -354,21 +476,20 @@
               <span class="count">{sidebar.folders.length}</span>
             {/if}
           </button>
+          {#if selection.folders.mode}
+            <button class="cancel-batch" onclick={() => setMode("folders", false)} title="取消多选">取消多选</button>
+          {/if}
           <button class="dots" onclick={foldersSectionMenu} title="更多操作">⋯</button>
         </header>
 
         {#if !sidebar.foldersCollapsed}
-          <div class="pane-scroll">
+          <div class="pane-scroll pane-scroll-virtual">
             {#if sidebar.folders.length === 0}
               <div class="empty">
                 点 <span class="hint-btn">⋯</span> 导入文件夹
               </div>
             {:else}
-              <div class="folders">
-                {#each sidebar.folders as folder (folder)}
-                  <FolderTree rootPath={folder} isTopLevel />
-                {/each}
-              </div>
+              <FolderTree />
             {/if}
           </div>
         {/if}
@@ -499,6 +620,23 @@
     color: var(--cathaya-muted);
   }
 
+  .cancel-batch {
+    flex-shrink: 0;
+    background: none;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    padding: 0.1rem 0.4rem;
+    font-size: 0.7rem;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .cancel-batch:hover {
+    background: var(--cathaya-border);
+    color: var(--cathaya-fg);
+  }
+
   .dots {
     flex-shrink: 0;
     background: none;
@@ -523,6 +661,13 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+  }
+
+  .pane-scroll-virtual {
+    /* 虚拟滚动组件自己管理滚动条 */
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }
 
   /* 分隔线：视觉上 1px，命中区 7px（1px 的线鼠标根本抓不住） */
@@ -597,12 +742,6 @@
     background: var(--cathaya-border);
   }
 
-  .recent-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-
   .row {
     display: flex;
     align-items: center;
@@ -625,14 +764,19 @@
     background: var(--cathaya-border);
   }
 
-  .recent-item.active {
+  .recent-item.selected,
+  .recent-item.selected:hover {
     background: var(--cathaya-accent);
     color: white;
   }
 
-  .icon {
-    flex-shrink: 0;
-    font-size: 0.9em;
+  .recent-item.current-file {
+    border-left: 3px solid var(--cathaya-accent);
+    padding-left: calc(0.8rem - 3px);
+  }
+
+  .recent-item.selected.current-file {
+    border-left: 3px solid rgba(255, 255, 255, 0.6);
   }
 
   .info {
@@ -654,11 +798,13 @@
     color: var(--cathaya-muted);
   }
 
-  .recent-item.active .meta {
+  .recent-item.selected .meta {
     color: rgba(255, 255, 255, 0.7);
   }
 
-  .folders {
-    padding: 0 0.35rem;
+  .checkbox {
+    flex-shrink: 0;
+    cursor: pointer;
+    accent-color: var(--cathaya-accent);
   }
 </style>

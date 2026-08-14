@@ -12,6 +12,7 @@
 
   import { createExtensions } from "./extensions";
   import { editorToMarkdown, markdownToEditor } from "./markdown";
+  import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
   import {
     currentFile,
     triggerAutoSave,
@@ -37,16 +38,12 @@
         const md = editorToMarkdown(editor);
         updateCharCount(md);
 
-        // 标记 dirty + 触发自动保存
-        // markDirty 内部会同步更新 tab 的 dirty 状态
+        // 标记 dirty + 触发自动保存（重置防抖计时器）。
+        // markDirty 内部会同步更新 tab 的 dirty 状态；
+        // 内容回到磁盘版本时 markDirty 会把 dirty 置回 null，这里不用管。
         if (currentFile.path) {
-          const wasDirty = currentFile.dirty !== null;
           markDirty(md);
-          // 状态可能从 saved 变 dirty，需要触发自动保存
-          if (!wasDirty && currentFile.dirty !== null) {
-            triggerAutoSave();
-          } else if (currentFile.dirty !== null) {
-            // 还在编辑中，重置定时器
+          if (currentFile.dirty !== null) {
             triggerAutoSave();
           }
         }
@@ -70,9 +67,14 @@
       suppressUpdate = true;
       try {
         if (path) {
-          // 打开文件：解析 markdown
-          markdownToEditor(editor!, content);
+          // 打开文件：解析 markdown，光标移到开头，视图滚到顶部。
+          // 不重置的话会继承上一个文件的滚动位置——上一个滚在中间，
+          // 新文件打开也在中间，用户会以为内容丢了上半截。
+          markdownToEditor(editor!, content, { cursor: "start" });
           updateCharCount(content);
+          // 兜底：setContent 的 cursor 不一定重置滚动位置，显式滚到顶。
+          // 滚动容器是外层 .cathaya-editor（element），不是 .ProseMirror。
+          element.scrollTop = 0;
         } else {
           // 关文件：清空
           editor!.commands.setContent("", { emitUpdate: false });
@@ -91,7 +93,7 @@
   });
 </script>
 
-<div bind:this={element} class="cathaya-editor"></div>
+<div bind:this={element} class="cathaya-editor scrollbar-auto-hide" use:autoHideScrollbar></div>
 
 <style>
   .cathaya-editor {
@@ -100,6 +102,8 @@
     padding: 2rem 4rem 4rem;
     overflow-y: auto;
   }
+
+  /* 滚动条自动隐藏的全局样式在 App.svelte 里 */
 
   :global(.cathaya-editor .ProseMirror) {
     min-height: 100%;

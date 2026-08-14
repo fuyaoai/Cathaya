@@ -55,7 +55,18 @@ export function editorToMarkdown(editor: Editor): string {
 /**
  * markdown 字符串 → Tiptap doc
  * emitUpdate: false —— 程序化载入不算用户编辑，不能触发自动保存
+ * cursor: "start" 把光标放到文档开头（默认行为是保持当前位置，
+ * 导致打开新文件时滚动位置继承自上一个文件）
  */
-export function markdownToEditor(editor: Editor, markdown: string): void {
+export function markdownToEditor(
+  editor: Editor,
+  markdown: string,
+  opts: { cursor?: "start" | "end" } = {},
+): void {
   editor.commands.setContent(markdown, { emitUpdate: false });
+  if (opts.cursor === "start") {
+    editor.commands.setTextSelection(0);
+  } else if (opts.cursor === "end") {
+    editor.commands.setTextSelection(editor.state.doc.content.size);
+  }
 }

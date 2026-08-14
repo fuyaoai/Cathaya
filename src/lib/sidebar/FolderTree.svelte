@@ -1,44 +1,50 @@
 <!--
   FolderTree.svelte
-  递归渲染文件夹树。
+  文件夹区的主渲染组件。
 
-  两个关键区分：
+  以前是递归渲染：每个 FolderTree 实例渲染一层，展开目录就再嵌套一个 FolderTree。
+  现在要支持 §8.1 的虚拟滚动，所以改成"先拉平、再虚拟渲染"：
+  - 用 flattenTree.svelte.ts 的 useFlatFolders() 产出按 DOM 顺序的 FlatRow[]
+  - 用 VirtualList.svelte 只渲染可视区
+  - 缩进用 padding-left / margin-left 按 depth 算，不再靠递归嵌套
 
-  1. **顶层导入文件夹 vs 树内子文件夹**（PRD §3.1.3 区域 2）
-     顶层的只给「移出侧边栏」，**不给删除**——那是用户自己挑进来的根目录，
-     手滑删掉代价太大。子文件夹才给「移到废纸篓」。
-     所以「移出侧边栏」和「删除」绝不同时出现在一个菜单里。
-
-  2. **移到废纸篓 vs 永久删除**（PRD D1）
-     默认是废纸篓，不弹确认（东西还在，弹窗是噪音）。
-     按住 ⌥ 菜单项才变成「永久删除」，那个才弹确认。
-
-  重命名 / 新建一律走内联输入框，不用 prompt()（PRD §3.1.3-A ④ 明令禁止）。
+  顶层导入文件夹 vs 树内子文件夹的菜单区分、D1 删除语义、内联命名等规则保持不变。
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 
   import {
     sidebar,
-    listDir,
+    ensureDirLoaded,
     toggleExpanded,
     collapseSubtree,
     revealInFinder,
     removeFolder,
     fsVersion,
     baseName,
-    type DirListing,
+    setFolderFlatPaths,
   } from "../stores/sidebar.svelte";
   import { currentFile } from "../stores/cathaya.svelte";
   import { openFileInTab, newTab } from "../stores/tabs.svelte";
   import { settings } from "../stores/settings.svelte";
   import { showToast } from "../stores/toast.svelte";
+  import {
+    selection,
+    toggleSelect,
+    rangeSelect,
+    selectAll,
+    clearSelection,
+    isSelected,
+    setActiveRegion,
+    checkboxToggle,
+  } from "../stores/selection.svelte";
 
   import ContextMenu from "./ContextMenu.svelte";
   import InlineInput from "./InlineInput.svelte";
-  import FolderTree from "./FolderTree.svelte";
+  import VirtualList from "./VirtualList.svelte";
   import { SEP, type MenuItem } from "./menu";
+  import { useFlatFolders, insertCreatingRow, SHOWN_EXT } from "./flattenTree.svelte";
+  import { foldersBulkMenu } from "./BulkMenu";
   import {
     doCopy,
     doCreateDir,
@@ -49,48 +55,20 @@
     doTrash,
   } from "./fileops";
 
-  let {
-    rootPath,
-    depth = 0,
-    isTopLevel = false,
-  }: {
-    rootPath: string;
-    depth?: number;
-    isTopLevel?: boolean;
-  } = $props();
+  const ROW_HEIGHT = 28;
 
-  let listing = $state<DirListing | null>(null);
-  let loading = $state(false);
+  const getFlatRows = useFlatFolders();
+  let flatRows = $derived(getFlatRows());
 
-  // 只有展开的层（以及顶层）才去读磁盘——没展开的不读，这是「文件夹多也不卡」的第一道防线。
-  // 依赖 fsVersion.n：任何文件操作都会 ++ 它，这里就重读一次，不用手工到处调 reload。
-  //
-  // `loading` 那行用 untrack 是必须的，不是洁癖：
-  // 裸写 `listing === null` 会让这个 effect **依赖 listing**，而下面 .then 里又要写 listing
-  // → 写完立刻把自己重新触发一遍 → 每次加载都白跑第二轮（多一次 IPC）。
-  // 这里只是想问一句「现在是不是首次加载」，不想因此建立依赖。
+  // 任何展开的目录都需要确保已加载。
+  // ensureDirLoaded 内部有 TTL 和 loadingDirs 去重，所以这里可以放心遍历。
   $effect(() => {
-    const shouldLoad = depth === 0 || sidebar.expanded.has(rootPath);
-    // 读一下让 Svelte 记录依赖
     void fsVersion.n;
-    if (!shouldLoad) return;
-
-    let cancelled = false;
-    loading = untrack(() => listing) === null;
-    listDir(rootPath)
-      .then((l) => {
-        if (!cancelled) listing = l;
-      })
-      .catch((e) => {
-        if (!cancelled) listing = { path: rootPath, entries: [], error: String(e) };
-      })
-      .finally(() => {
-        if (!cancelled) loading = false;
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    for (const row of flatRows) {
+      if (row.isDir && sidebar.expanded.has(row.path)) {
+        void ensureDirLoaded(row.path);
+      }
+    }
   });
 
   // ===== 右键菜单 =====
@@ -113,15 +91,12 @@
   }
 
   // ===== 内联编辑状态 =====
-  //
-  // renaming: 正在改名的路径
-  // creating: 正在某个目录下新建，type 决定建文件还是文件夹
+
   let renaming = $state<string | null>(null);
   let creating = $state<{ parent: string; type: "file" | "dir" } | null>(null);
 
-  function startCreate(parent: string, type: "file" | "dir") {
-    // 新建的东西要看得见，所以先确保父目录是展开的
-    if (!sidebar.expanded.has(parent)) toggleExpanded(parent);
+  async function startCreate(parent: string, type: "file" | "dir") {
+    if (!sidebar.expanded.has(parent)) await toggleExpanded(parent);
     creating = { parent, type };
   }
 
@@ -146,7 +121,6 @@
 
   // ===== 菜单内容 =====
 
-  /** 顶层导入文件夹：给「移出侧边栏」，**不给删除** */
   function topFolderMenu(e: MouseEvent, path: string) {
     openMenu(e, [
       { label: "新建文件", onClick: () => startCreate(path, "file") },
@@ -157,7 +131,6 @@
       { label: "折叠全部子项", onClick: () => collapseSubtree(path) },
       SEP,
       {
-        // 只是从侧边栏拿掉，磁盘上的文件夹一根头发都不动
         label: "移出侧边栏",
         onClick: () => {
           removeFolder(path);
@@ -167,8 +140,12 @@
     ]);
   }
 
-  /** 树内子文件夹：可以删（进废纸篓），但没有「移出侧边栏」这个概念 */
   function subFolderMenu(e: MouseEvent, path: string) {
+    if (selection.folders.selected.size > 0 && selection.folders.selected.has(path)) {
+      openMenu(e, foldersBulkMenu());
+      return;
+    }
+    clearSelection("folders");
     openMenu(e, [
       { label: "新建文件", onClick: () => startCreate(path, "file") },
       { label: "新建文件夹", onClick: () => startCreate(path, "dir") },
@@ -195,15 +172,14 @@
     ]);
   }
 
-  /**
-   * 文件右键。
-   * 和「最近」区那份的差别只有一处：这里**没有**「从最近列表移除」，
-   * 直接就是删除——因为这两个区是两个概念（用户原话强调过的区分）。
-   */
   function fileMenu(e: MouseEvent, path: string) {
+    if (selection.folders.selected.size > 0 && selection.folders.selected.has(path)) {
+      openMenu(e, foldersBulkMenu());
+      return;
+    }
+    clearSelection("folders");
     openMenu(e, [
       { label: "打开", onClick: () => void openFileInTab(path) },
-      // 单文件模式下不列这一项：那个模式的整个意思就是"不开第二个标签"
       ...(settings.useTabs
         ? [
             {
@@ -253,122 +229,247 @@
     }
   }
 
-  // 只显示我们能打开的文本文件，其余（图片、zip…）先不列，避免噪音
-  const SHOWN_EXT = new Set(["md", "markdown", "mdx", "txt", "text"]);
+  function onDirClick(e: MouseEvent, path: string) {
+    setActiveRegion("folders");
+    const cmd = e.metaKey || e.ctrlKey;
+    if (e.shiftKey) {
+      rangeSelect("folders", path, flatRows.map((r) => r.path));
+    } else {
+      toggleSelect("folders", path, cmd);
+    }
+    void toggleExpanded(path);
+  }
 
-  let visibleEntries = $derived(
-    (listing?.entries ?? []).filter(
-      (en) => en.is_dir || (en.extension !== null && SHOWN_EXT.has(en.extension)),
-    ),
-  );
+  function onFileClick(e: MouseEvent, path: string) {
+    setActiveRegion("folders");
+    const cmd = e.metaKey || e.ctrlKey;
+    if (e.shiftKey) {
+      rangeSelect("folders", path, flatRows.map((r) => r.path));
+    } else {
+      toggleSelect("folders", path, cmd);
+    }
+    void openFileInTab(path);
+  }
+
+  // ⌘A 全选由 Sidebar 统一处理（避免两处监听器冲突）
+  // 这里只需把 flatPaths 同步给 store
+  $effect(() => {
+    setFolderFlatPaths(flatRows.map((r) => r.path));
+  });
+
+  let displayRows = $derived(insertCreatingRow(flatRows, creating));
 </script>
 
-{#if depth === 0}
-  <div class="root-header-wrap">
-    {#if renaming === rootPath}
-      <div class="root-header renaming">
-        <span class="icon">📁</span>
-        <InlineInput
-          initialValue={baseName(rootPath)}
-          selectStem={false}
-          onCommit={(v) => void commitRename(rootPath, v)}
-          onCancel={() => (renaming = null)}
-        />
-      </div>
-    {:else}
-      <button
-        class="root-header"
-        oncontextmenu={(e) =>
-          isTopLevel ? topFolderMenu(e, rootPath) : subFolderMenu(e, rootPath)}
-        title={rootPath}
-      >
-        <span class="icon">📁</span>
-        <span class="root-name">{baseName(rootPath)}</span>
-      </button>
-    {/if}
-  </div>
-{/if}
+<div class="folder-tree">
+  <VirtualList items={displayRows} rowHeight={ROW_HEIGHT}>
+    {#snippet children(item, index)}
+      {@const isExpanded = item.isDir && sidebar.expanded.has(item.path)}
+      {@const isCurrentFile = currentFile.path === item.path}
+      {@const isOnPath = currentFile.path?.startsWith(item.path + "/")}
+      {@const selected = isSelected("folders", item.path)}
+      {@const indent = item.depth * 0.9}
 
-<ul class="tree" class:has-depth={depth > 0}>
-  <!-- 新建的输入框放在列表最前面，一眼能看到 -->
-  {#if creating && creating.parent === rootPath}
-    <li>
-      <div class="entry creating">
-        <span class="chevron placeholder">·</span>
-        <span class="icon">{creating.type === "dir" ? "📁" : "📄"}</span>
-        <InlineInput
-          placeholder={creating.type === "dir" ? "文件夹名" : "文件名（默认 .md）"}
-          selectStem={false}
-          onCommit={(v) => void commitCreate(v)}
-          onCancel={() => (creating = null)}
-        />
-      </div>
-    </li>
-  {/if}
-
-  {#if loading}
-    <li class="hint">加载中…</li>
-  {:else if listing?.error}
-    <li class="hint error">{listing.error}</li>
-  {:else if listing && visibleEntries.length === 0}
-    <li class="hint">（空文件夹）</li>
-  {:else if listing}
-    {#each visibleEntries as entry (entry.path)}
-      {@const isExpanded = sidebar.expanded.has(entry.path)}
-      <li>
-        {#if renaming === entry.path}
-          <div class="entry renaming">
-            <span class="chevron placeholder">·</span>
-            <span class="icon">{entry.is_dir ? "📁" : "📄"}</span>
+      {#if item.path.startsWith("__creating__@")}
+        <div class="entry creating" style="padding-left: calc(0.4rem + {indent}rem);">
+          {#if selection.folders.mode}
+            <input
+              type="checkbox"
+              class="checkbox"
+              checked={false}
+              disabled
+            />
+          {/if}
+          <span class="chevron placeholder">·</span>
+          <span class="icon">{creating?.type === "dir" ? "📁" : "📄"}</span>
+          <InlineInput
+            placeholder={creating?.type === "dir" ? "文件夹名" : "文件名（默认 .md）"}
+            selectStem={false}
+            onCommit={(v) => void commitCreate(v)}
+            onCancel={() => (creating = null)}
+          />
+        </div>
+      {:else if item.isTopLevel}
+        {#if renaming === item.path}
+          <div class="root-header renaming" style="padding-left: {indent}rem;">
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
+            <span class="icon">📁</span>
             <InlineInput
-              initialValue={entry.name}
-              selectStem={!entry.is_dir}
-              onCommit={(v) => void commitRename(entry.path, v)}
+              initialValue={baseName(item.path)}
+              selectStem={false}
+              onCommit={(v) => void commitRename(item.path, v)}
               onCancel={() => (renaming = null)}
             />
           </div>
-        {:else if entry.is_dir}
+        {:else}
+          <button
+            class="root-header"
+            class:selected
+            class:current-file={isCurrentFile}
+            style="padding-left: {indent}rem;"
+            onclick={(e) => {
+              if (selection.folders.mode) {
+                e.preventDefault();
+                checkboxToggle("folders", item.path);
+                return;
+              }
+              setActiveRegion("folders");
+              void toggleExpanded(item.path);
+            }}
+            oncontextmenu={(e) => topFolderMenu(e, item.path)}
+            onkeydown={(e) => entryKeydown(e, item.path, false)}
+            title={item.path}
+          >
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
+            <span class="icon">📁</span>
+            <span class="root-name">{baseName(item.path)}</span>
+          </button>
+        {/if}
+      {:else if item.isDir}
+        {#if renaming === item.path}
+          <div class="entry renaming" style="padding-left: calc(0.4rem + {indent}rem);">
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
+            <span class="chevron placeholder">·</span>
+            <span class="icon">📁</span>
+            <InlineInput
+              initialValue={item.name}
+              selectStem={false}
+              onCommit={(v) => void commitRename(item.path, v)}
+              onCancel={() => (renaming = null)}
+            />
+          </div>
+        {:else}
           <button
             class="entry dir"
-            class:on-path={currentFile.path?.startsWith(entry.path + "/")}
-            onclick={() => toggleExpanded(entry.path)}
-            oncontextmenu={(e) => subFolderMenu(e, entry.path)}
-            onkeydown={(e) => entryKeydown(e, entry.path, true)}
-            title={entry.path}
+            class:selected
+            class:current-file={isCurrentFile}
+            class:on-path={isOnPath}
+            style="padding-left: calc(0.4rem + {indent}rem);"
+            onclick={(e) => {
+              if (selection.folders.mode) {
+                e.preventDefault();
+                checkboxToggle("folders", item.path);
+                return;
+              }
+              onDirClick(e, item.path);
+            }}
+            oncontextmenu={(e) => subFolderMenu(e, item.path)}
+            onkeydown={(e) => entryKeydown(e, item.path, true)}
+            title={item.path}
           >
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
             <span class="chevron">{isExpanded ? "▾" : "▸"}</span>
             <span class="icon">📁</span>
-            <span class="name">{entry.name}</span>
+            <span class="name">{item.name}</span>
           </button>
-          {#if isExpanded}
-            <FolderTree rootPath={entry.path} depth={depth + 1} />
-          {/if}
+        {/if}
+      {:else}
+        {#if renaming === item.path}
+          <div class="entry renaming" style="padding-left: calc(0.4rem + {indent}rem);">
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
+            <span class="chevron placeholder">·</span>
+            <InlineInput
+              initialValue={item.name}
+              selectStem={true}
+              onCommit={(v) => void commitRename(item.path, v)}
+              onCancel={() => (renaming = null)}
+            />
+          </div>
         {:else}
           <button
             class="entry file"
-            class:active={currentFile.path === entry.path}
-            onclick={() => void openFileInTab(entry.path)}
-            oncontextmenu={(e) => fileMenu(e, entry.path)}
-            onkeydown={(e) => entryKeydown(e, entry.path, true)}
-            title={entry.path}
+            class:selected
+            class:current-file={isCurrentFile}
+            style="padding-left: calc(0.4rem + {indent}rem);"
+            onclick={(e) => {
+              if (selection.folders.mode) {
+                e.preventDefault();
+                checkboxToggle("folders", item.path);
+                return;
+              }
+              onFileClick(e, item.path);
+            }}
+            oncontextmenu={(e) => fileMenu(e, item.path)}
+            onkeydown={(e) => entryKeydown(e, item.path, true)}
+            title={item.path}
           >
+            {#if selection.folders.mode}
+              <input
+                type="checkbox"
+                class="checkbox"
+                checked={selected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  checkboxToggle("folders", item.path);
+                }}
+              />
+            {/if}
             <span class="chevron placeholder">·</span>
-            <span class="icon">📄</span>
-            <span class="name">{entry.name}</span>
+            <span class="name">{item.name}</span>
           </button>
         {/if}
-      </li>
-    {/each}
-  {/if}
-</ul>
+      {/if}
+    {/snippet}
+  </VirtualList>
+</div>
 
 {#if menu.visible}
   <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />
 {/if}
 
 <style>
-  .root-header-wrap {
-    margin: 0.25rem 0 0.1rem;
+  .folder-tree {
+    height: 100%;
+    padding: 0 0.35rem;
   }
 
   .root-header {
@@ -376,9 +477,9 @@
     align-items: center;
     gap: 0.3rem;
     width: 100%;
+    height: 100%;
     background: none;
     border: none;
-    padding: 0.2rem 0.4rem;
     font: inherit;
     font-size: 0.75rem;
     font-weight: 600;
@@ -388,6 +489,7 @@
     cursor: pointer;
     border-radius: 4px;
     text-align: left;
+    box-sizing: border-box;
   }
 
   .root-header:hover {
@@ -400,29 +502,24 @@
     text-transform: none;
   }
 
+  .root-header.current-file {
+    border-left: 3px solid var(--cathaya-accent);
+    padding-left: calc(0.4rem - 3px);
+  }
+
   .root-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .tree {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-
-  .tree.has-depth {
-    padding-left: 0.9rem;
-  }
-
   .entry {
     display: flex;
     align-items: center;
     width: 100%;
+    height: 100%;
     background: none;
     border: none;
-    padding: 0.18rem 0.4rem;
     color: var(--cathaya-fg);
     cursor: pointer;
     text-align: left;
@@ -430,6 +527,7 @@
     border-radius: 4px;
     font-size: 0.85rem;
     line-height: 1.4;
+    box-sizing: border-box;
   }
 
   .entry.renaming,
@@ -441,22 +539,39 @@
     background: var(--cathaya-border);
   }
 
-  .entry.active,
-  .entry.active:hover {
+  .entry.current-file,
+  .entry.current-file:hover {
+    border-left: 3px solid var(--cathaya-accent);
+    padding-left: calc(0.4rem - 3px);
+  }
+
+  .entry.selected,
+  .entry.selected:hover,
+  .root-header.selected,
+  .root-header.selected:hover {
     background: var(--cathaya-accent);
     color: white;
   }
 
-  /* 当前文件所在的那条路径上的文件夹加粗，方便在深树里定位自己在哪 */
+  .entry.selected.current-file,
+  .entry.selected.current-file:hover {
+    background: var(--cathaya-accent);
+    color: white;
+    border-left: 3px solid rgba(255, 255, 255, 0.6);
+  }
+
   .entry.on-path .name {
     font-weight: 600;
   }
 
   .chevron {
     display: inline-block;
-    width: 1em;
-    font-size: 0.6em;
-    color: var(--cathaya-muted);
+    width: 0.9em;
+    font-size: 0.95em;
+    line-height: 1;
+    text-align: center;
+    color: var(--cathaya-fg);
+    opacity: 0.75;
     flex-shrink: 0;
   }
 
@@ -476,15 +591,15 @@
     white-space: nowrap;
   }
 
-  .hint {
-    list-style: none;
-    padding: 0.25rem 0.8rem;
-    font-size: 0.8rem;
-    color: var(--cathaya-muted);
-    font-style: italic;
+  .checkbox {
+    flex-shrink: 0;
+    margin-right: 0.4rem;
+    cursor: pointer;
+    accent-color: var(--cathaya-accent);
   }
 
-  .hint.error {
-    color: #dc2626;
+  .checkbox:disabled {
+    cursor: default;
+    opacity: 0.4;
   }
 </style>
