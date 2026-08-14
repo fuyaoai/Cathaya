@@ -470,13 +470,14 @@ let dirListenerReady: Promise<void> | null = null;
 let dirChangeTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingDirs: string[] = [];
 
-/** 和 Rust 侧 IGNORED_DIR_SEGMENTS 保持一致的前端过滤（兜底双保险） */
+/** 和 Rust 侧 IGNORED_DIR_SEGMENTS 保持一致的前端过滤（兜底双保险）。
+   这些目录：变化不触发刷新、树里不显示、搜索不遍历。 */
+export const IGNORED_DIR_SEGMENTS = [".git", "node_modules", ".obsidian", ".Trash", "target"];
+
 function shouldIgnoreDirChange(path: string): boolean {
   if (path.endsWith(".tmp")) return true;
   const segments = path.split("/");
-  return segments.some((s) =>
-    [".git", "node_modules", ".obsidian", ".Trash"].includes(s),
-  );
+  return segments.some((s) => IGNORED_DIR_SEGMENTS.includes(s));
 }
 
 async function handleDirChanged(payload: { path: string; kind: string }): Promise<void> {

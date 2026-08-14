@@ -282,8 +282,9 @@ pub struct DirChangedEvent {
 
 /// 忽略的目录段（PRD §3.1.4 排除规则）：
 /// 这些目录的内容变化不该触发侧边栏刷新——`.git` 每次 commit 都炸一堆事件，
-/// `node_modules` / `.obsidian` 是第三方托管目录，刷新了也没意义。
-pub const IGNORED_DIR_SEGMENTS: [&str; 4] = [".git", "node_modules", ".obsidian", ".Trash"];
+/// `node_modules` / `.obsidian` 是第三方托管目录，`target` 是 Rust 编译产物
+/// （用户导入项目文件夹时，每次编译都产生几百个文件事件，刷新了也没意义）。
+pub const IGNORED_DIR_SEGMENTS: [&str; 5] = [".git", "node_modules", ".obsidian", ".Trash", "target"];
 
 /// 事件要不要跳过：.tmp 临时文件 + 命中排除段的路径。
 pub fn should_skip_dir_event(path: &Path) -> bool {
@@ -1244,13 +1245,15 @@ mod tests {
         let _ = ev;
     }
 
-    /// 排除过滤：.tmp、.git、node_modules 等噪音不该触发刷新。
+    /// 排除过滤：.tmp、.git、node_modules、target 等噪音不该触发刷新。
     #[test]
     fn dir_watcher_skips_noise_paths() {
         assert!(should_skip_dir_event(Path::new("/a/b/note.md.tmp")));
         assert!(should_skip_dir_event(Path::new("/proj/.git/HEAD")));
         assert!(should_skip_dir_event(Path::new("/proj/node_modules/pkg/index.js")));
         assert!(should_skip_dir_event(Path::new("/proj/.obsidian/workspace.json")));
+        assert!(should_skip_dir_event(Path::new("/proj/target/debug/cathaya")));
+        assert!(should_skip_dir_event(Path::new("/proj/target/release/deps/lib.rs")));
         assert!(!should_skip_dir_event(Path::new("/proj/note.md")));
         assert!(!should_skip_dir_event(Path::new("/proj/我的笔记/目录.md")));
         // 文件名本身以 . 开头（如 .gitignore）不算噪音段

@@ -7,7 +7,7 @@
   import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { sidebar, listDir, addFolder, type DirEntry } from "../stores/sidebar.svelte";
+  import { sidebar, listDir, addFolder, IGNORED_DIR_SEGMENTS, type DirEntry } from "../stores/sidebar.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
   import Icon from "../ui/Icon.svelte";
 
@@ -74,6 +74,8 @@
       const listing = await listDir(dir);
       for (const entry of listing.entries) {
         if (entry.is_dir) {
+          // 构建产物 / 托管目录不遍历（node_modules / target 等，与树一致）
+          if (IGNORED_DIR_SEGMENTS.includes(entry.name)) continue;
           await collectFiles(entry.path, entry.name, out);
         } else if (
           entry.extension === "md" ||
