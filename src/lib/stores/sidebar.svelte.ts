@@ -40,6 +40,7 @@ export type RecentFile = {
 //   recentCollapsed    = 「最近」区自己折叠
 //   foldersCollapsed   = 「文件夹」区自己折叠
 //   splitRatio         = 展开时「最近」区占的高度比例（0~1）
+//   width              = 侧边栏宽度（px，右侧拖拽手柄调整）
 //
 // 关键：两个区**各自独立**，「两个都折叠」是合法状态，不是 bug。
 // 不做三态互斥——用户明确否掉了那个方案。
@@ -48,6 +49,7 @@ export const sidebar = $state<{
   recentCollapsed: boolean;
   foldersCollapsed: boolean;
   splitRatio: number;
+  width: number;
   folders: string[];
   expanded: Set<string>;
   recent: RecentFile[];
@@ -62,6 +64,7 @@ export const sidebar = $state<{
   recentCollapsed: false,
   foldersCollapsed: false,
   splitRatio: 0.4,
+  width: 280,
   folders: [],
   expanded: new Set(),
   recent: [],
@@ -87,6 +90,7 @@ type UiState = {
   recentCollapsed?: boolean;
   foldersCollapsed?: boolean;
   splitRatio?: number;
+  width?: number;
 };
 
 async function loadPersistedState(): Promise<void> {
@@ -109,6 +113,7 @@ async function loadPersistedState(): Promise<void> {
       sidebar.recentCollapsed = ui.recentCollapsed ?? false;
       sidebar.foldersCollapsed = ui.foldersCollapsed ?? false;
       sidebar.splitRatio = clampSplit(ui.splitRatio ?? 0.4);
+      sidebar.width = clampWidth(ui.width ?? 280);
     }
   } catch (e) {
     console.warn("Failed to load ui state:", e);
@@ -140,6 +145,7 @@ async function persistUi(): Promise<void> {
         recentCollapsed: sidebar.recentCollapsed,
         foldersCollapsed: sidebar.foldersCollapsed,
         splitRatio: sidebar.splitRatio,
+        width: sidebar.width,
       } satisfies UiState,
     });
   } catch (e) {
@@ -290,6 +296,27 @@ export function setSplitRatio(v: number): void {
 
 /** 松手时调用一次，落盘 */
 export function commitSplitRatio(): void {
+  persistUi();
+}
+
+// ===== 侧边栏宽度（右侧手柄拖拽调整） =====
+
+/** 拖宽的下限/上限：太窄显示不了文件名，太宽挤占内容区 */
+const WIDTH_MIN = 180;
+const WIDTH_MAX = 480;
+
+function clampWidth(v: number): number {
+  if (!Number.isFinite(v)) return 280;
+  return Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, v));
+}
+
+/** 拖动过程中调用：只改内存，不落盘（跟 splitRatio 同一套做法） */
+export function setSidebarWidth(v: number): void {
+  sidebar.width = clampWidth(v);
+}
+
+/** 松手时调用一次，落盘 */
+export function commitSidebarWidth(): void {
   persistUi();
 }
 

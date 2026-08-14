@@ -9,6 +9,7 @@
   import CommandPalette from "./lib/search/CommandPalette.svelte";
   import ToastHost from "./lib/sidebar/ToastHost.svelte";
   import SettingsPanel from "./lib/settings/SettingsPanel.svelte";
+  import Icon from "./lib/ui/Icon.svelte";
   import { initFileOpen } from "./lib/fileopen";
 
   import {
@@ -254,7 +255,7 @@
 
     {#if settings.showBrand}
       <div class="brand">
-        <span class="logo">🌲</span>
+        <span class="logo"><Icon name="tree" size={15} /></span>
         <span class="brand-name">Cathaya</span>
       </div>
     {/if}
@@ -276,10 +277,10 @@
     <!-- 右侧：操作按钮 -->
     <div class="actions">
       <button class="ghost-btn" onclick={showQuickOpen} title="⌘P 快速打开">
-        🔍
+        <Icon name="search" size={15} />
       </button>
       <button class="ghost-btn" onclick={showSettings} title="⌘, 设置">
-        ⚙
+        <Icon name="gear" size={15} />
       </button>
       <button class="open-btn" onclick={pickAndOpenFile} title="⌘O">
         打开 .md
@@ -293,7 +294,7 @@
 
   {#if externalChangeNotice.visible}
     <div class="external-change-bar" role="alert">
-      <span class="bar-icon">⚠️</span>
+      <span class="bar-icon"><Icon name="warning" size={15} /></span>
       <span class="bar-msg">磁盘上的文件已被外部修改</span>
       <div class="bar-actions">
         <button class="bar-btn primary" onclick={reloadFromDisk}>
@@ -318,7 +319,7 @@
         <div class="welcome">
           <div class="welcome-inner">
             <div class="welcome-brand">
-              <span class="welcome-logo">🌲</span>
+              <span class="welcome-logo"><Icon name="tree" size={52} /></span>
               <h1>Cathaya</h1>
             </div>
             <p class="welcome-tagline">极简 Markdown 阅读编辑器</p>
@@ -471,10 +472,12 @@
     border-radius: 4px;
     height: 28px;
     width: 36px;
-    font-size: 1rem;
-    padding: 0 0.5rem;
+    padding: 0;
     cursor: pointer;
     color: var(--cathaya-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     line-height: 1;
   }
   .ghost-btn:hover {

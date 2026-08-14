@@ -26,6 +26,8 @@
     toggleFoldersSection,
     setSplitRatio,
     commitSplitRatio,
+    setSidebarWidth,
+    commitSidebarWidth,
     baseName,
   } from "../stores/sidebar.svelte";
   import { showToast } from "../stores/toast.svelte";
@@ -48,6 +50,7 @@
   import ContextMenu from "./ContextMenu.svelte";
   import InlineInput from "./InlineInput.svelte";
   import VirtualList from "./VirtualList.svelte";
+  import Icon from "../ui/Icon.svelte";
   import { SEP, type MenuItem } from "./menu";
   import { doCopy, doDeletePermanently, doMoveTo, doRename, doTrash } from "./fileops";
   import { recentBulkMenu, foldersBulkMenu } from "./BulkMenu";
@@ -133,6 +136,34 @@
   function resetSplit() {
     setSplitRatio(0.4);
     commitSplitRatio();
+  }
+
+  // ===== 侧边栏宽度拖拽 =====
+  //
+  // 跟分隔线同一套：pointer capture，拖动中只改内存（不落盘），
+  // 松手才 commit 一次。宽度 = 鼠标 x 坐标（侧边栏贴窗口左缘）。
+  let widthDragging = $state(false);
+
+  function startWidthDrag(e: PointerEvent) {
+    e.preventDefault();
+    widthDragging = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function onWidthDrag(e: PointerEvent) {
+    if (!widthDragging) return;
+    setSidebarWidth(e.clientX);
+  }
+
+  function endWidthDrag(e: PointerEvent) {
+    if (!widthDragging) return;
+    widthDragging = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // 已经释放过了，无所谓
+    }
+    commitSidebarWidth();
   }
 
   // ===== 区域标题的 ⋯ 菜单 =====
@@ -323,7 +354,10 @@
     } else {
       toggleSelect("recent", path, cmd);
     }
-    void openFileInTab(path);
+    // ⌘/⇧ 点击是"多选"，别把文件也开了——选中态和打开是两回事
+    if (!cmd && !e.shiftKey) {
+      void openFileInTab(path);
+    }
   }
 
   function formatTime(ts: number): string {
@@ -344,10 +378,23 @@
 <aside
   class="sidebar"
   class:collapsed={sidebar.collapsed}
+  style={sidebar.collapsed ? undefined : `width: ${sidebar.width}px`}
   onfocusin={onSidebarFocusIn}
   onfocusout={onSidebarFocusOut}
 >
   {#if !sidebar.collapsed}
+    <div
+      class="sidebar-resizer"
+      class:dragging={widthDragging}
+      onpointerdown={startWidthDrag}
+      onpointermove={onWidthDrag}
+      onpointerup={endWidthDrag}
+      onpointercancel={endWidthDrag}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调整侧边栏宽度"
+      title="拖动调整宽度"
+    ></div>
     <div class="sidebar-body" bind:this={bodyEl} class:dragging>
       <!-- ===== 区域 1：最近 ===== -->
       <section
@@ -362,7 +409,9 @@
             title={sidebar.recentCollapsed ? "展开最近" : "折叠最近"}
             aria-expanded={!sidebar.recentCollapsed}
           >
-            <span class="chev" class:closed={sidebar.recentCollapsed}>▾</span>
+            <span class="chev" class:closed={sidebar.recentCollapsed}>
+              <Icon name="chevron-down" size={10} />
+            </span>
             <span class="pane-title">最近</span>
             {#if sidebar.recentCollapsed && sidebar.recent.length > 0}
               <span class="count">{sidebar.recent.length}</span>
@@ -470,7 +519,9 @@
             title={sidebar.foldersCollapsed ? "展开文件夹" : "折叠文件夹"}
             aria-expanded={!sidebar.foldersCollapsed}
           >
-            <span class="chev" class:closed={sidebar.foldersCollapsed}>▾</span>
+            <span class="chev" class:closed={sidebar.foldersCollapsed}>
+              <Icon name="chevron-down" size={10} />
+            </span>
             <span class="pane-title">文件夹</span>
             {#if sidebar.foldersCollapsed && sidebar.folders.length > 0}
               <span class="count">{sidebar.folders.length}</span>
@@ -529,11 +580,29 @@
     flex-direction: column;
     overflow: hidden;
     transition: width 0.15s ease;
+    position: relative;
   }
 
   .sidebar.collapsed {
     width: 0;
     border-right: none;
+  }
+
+  /* 右侧宽度拖拽手柄：视觉上 1px 高亮，命中区 5px */
+  .sidebar-resizer {
+    position: absolute;
+    right: -2px;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: ew-resize;
+    z-index: 5;
+  }
+
+  .sidebar-resizer:hover,
+  .sidebar-resizer.dragging {
+    background: var(--cathaya-accent);
+    opacity: 0.4;
   }
 
   .sidebar-body {

@@ -128,6 +128,33 @@ describe("useFlatFolders", () => {
     ]);
   });
 
+  it("加载失败的目录拉出错误占位行", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    sidebar.expanded.add("/proj/broken");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        { name: "broken", path: "/proj/broken", is_dir: true, size: 0, modified: null, extension: null },
+      ],
+      error: null,
+    });
+    setListing("/proj/broken", {
+      path: "/proj/broken",
+      entries: [],
+      error: "Failed to read dir: 权限不足",
+    });
+
+    const rows = capture();
+    const errRow = rows.find((r) => r.path.startsWith("__error__@"));
+    expect(errRow).toBeDefined();
+    expect(errRow?.error).toContain("权限不足");
+    expect(errRow?.depth).toBe(2);
+    // 错误占位行不是目录、不可选中/展开
+    expect(errRow?.isDir).toBe(false);
+    expect(errRow?.isTopLevel).toBe(false);
+  });
+
   it("超过 MAX_TREE_DEPTH 的层不再展开", () => {
     sidebar.folders = ["/proj"];
     sidebar.expanded.add("/proj");
