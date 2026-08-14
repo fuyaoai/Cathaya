@@ -13,6 +13,7 @@
 
   import {
     currentFile,
+    charCount,
     saveStatus,
     saveFile,
     cleanup,
@@ -70,7 +71,7 @@
       title: "选择文件夹",
     });
     if (typeof selected === "string") {
-      addFolder(selected);
+      await addFolder(selected);
     }
   }
 
@@ -240,13 +241,25 @@
 </script>
 
 <main class="cathaya-shell">
+  <!-- 顶部栏：折叠按钮在红绿灯行，搜索/设置/打开按钮 -->
   <header class="cathaya-topbar">
+    <!-- 左侧：折叠按钮（红绿灯同一行，跟着窗口拖拽） -->
+    <button
+      class="sidebar-toggle"
+      onclick={toggleSidebar}
+      title="⌘\ 折叠/展开侧边栏"
+    >
+      {sidebar.collapsed ? "›" : "‹"}
+    </button>
+
     {#if settings.showBrand}
       <div class="brand">
         <span class="logo">🌲</span>
         <span class="brand-name">Cathaya</span>
       </div>
     {/if}
+
+    <!-- 中间：文件名信息 -->
     {#if settings.showFilePath}
       <div class="file-info">
         {#if currentFileName}
@@ -257,14 +270,11 @@
         {/if}
       </div>
     {:else}
-      <!-- file-info 原本靠 flex:1 把右侧按钮推到最右边。
-           藏掉它就得有东西顶这个位置，否则按钮会跑到左边贴着品牌。 -->
       <div class="topbar-spacer"></div>
     {/if}
+
+    <!-- 右侧：操作按钮 -->
     <div class="actions">
-      <button class="icon-btn" onclick={toggleSidebar} title="⌘\ 折叠/展开侧边栏">
-        {sidebar.collapsed ? "›" : "‹"}
-      </button>
       <button class="ghost-btn" onclick={showQuickOpen} title="⌘P 快速打开">
         🔍
       </button>
@@ -296,6 +306,7 @@
     </div>
   {/if}
 
+  <!-- 主体：侧边栏 + 主内容 -->
   <div class="cathaya-body">
     <Sidebar />
 
@@ -340,22 +351,24 @@
           </div>
         </div>
       {/if}
+
+      <!-- 主内容右下角状态信息 -->
+      <div class="content-status">
+        <span class="status-save status-{saveStatus.state}">
+          {saveStatusText}
+        </span>
+        <span class="status-sep">·</span>
+        {#if settings.useTabs && tabs.list.length > 0}
+          <span class="status-tabs">
+            标签 {tabs.list.findIndex((t) => t.id === tabs.activeId) + 1}/{tabs.list.length}
+          </span>
+          <span class="status-sep">·</span>
+        {/if}
+        <!-- 字符统计走 charCount store：chars = markdown 源码长度，words = 汉字+英文单词+数字 -->
+        <span class="status-chars">{charCount.chars} 字符 · {charCount.words} 词</span>
+      </div>
     </section>
   </div>
-
-  <footer class="cathaya-statusbar">
-    <span class="status-save status-{saveStatus.state}">
-      {saveStatusText}
-    </span>
-    <span class="status-sep">·</span>
-    {#if settings.useTabs && tabs.list.length > 0}
-      <span class="status-tabs">
-        标签 {tabs.list.findIndex((t) => t.id === tabs.activeId) + 1}/{tabs.list.length}
-      </span>
-      <span class="status-sep">·</span>
-    {/if}
-    <span class="status-chars">{currentFile.content.length} 字符</span>
-  </footer>
 </main>
 
 <QuickOpen visible={quickOpenVisible} onClose={closeOverlays} />
@@ -386,9 +399,28 @@
     border-bottom: 1px solid var(--cathaya-border);
     background: var(--cathaya-surface);
     gap: 1rem;
-    padding-left: 5rem;
+    padding-left: 5rem; /* 给 macOS 红绿灯按钮让位 */
     -webkit-app-region: drag;
     user-select: none;
+  }
+
+  /* 折叠按钮：红绿灯同一行 */
+  .sidebar-toggle {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    background: none;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--cathaya-muted);
+    font-size: 1.2rem;
+    line-height: 1;
+    -webkit-app-region: no-drag;
+  }
+  .sidebar-toggle:hover {
+    color: var(--cathaya-fg);
+    background: var(--cathaya-border);
   }
 
   .brand {
@@ -433,18 +465,19 @@
     align-items: center;
   }
 
-  .icon-btn, .ghost-btn {
+  .ghost-btn {
     background: none;
     border: 1px solid var(--cathaya-border);
     border-radius: 4px;
     height: 28px;
+    width: 36px;
+    font-size: 1rem;
+    padding: 0 0.5rem;
     cursor: pointer;
     color: var(--cathaya-muted);
     line-height: 1;
   }
-  .icon-btn { width: 28px; font-size: 1.2rem; }
-  .ghost-btn { width: 36px; font-size: 1rem; padding: 0 0.5rem; }
-  .icon-btn:hover, .ghost-btn:hover {
+  .ghost-btn:hover {
     color: var(--cathaya-fg);
     background: var(--cathaya-border);
   }
@@ -508,7 +541,30 @@
     flex: 1;
     min-width: 0;
     overflow: hidden;
+    position: relative;
   }
+
+  /* 主内容右下角状态信息 */
+  .content-status {
+    position: absolute;
+    bottom: 0.5rem;
+    right: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.72rem;
+    color: var(--cathaya-muted);
+    background: var(--cathaya-bg);
+    padding: 0.2rem 0.6rem;
+    border-radius: 4px;
+    opacity: 0.7;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .content-status .status-sep { opacity: 0.4; }
+  .content-status .status-saving { color: #d97706; }
+  .content-status .status-saved { color: var(--cathaya-accent); }
+  .content-status .status-error { color: #dc2626; }
 
   /* 欢迎页 */
   .welcome {
@@ -576,21 +632,37 @@
     font-family: "SF Mono", Menlo, monospace;
   }
 
-  /* 状态栏 */
-  .cathaya-statusbar {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    padding: 0.3rem 1rem 0.3rem 5rem;
-    border-top: 1px solid var(--cathaya-border);
-    background: var(--cathaya-surface);
-    font-size: 0.75rem;
-    color: var(--cathaya-muted);
-    -webkit-app-region: no-drag;
+  /* ===== 通用滚动条自动隐藏 =====
+     用法：给滚动容器加 use:autoHideScrollbar，容器默认隐藏滚动条，
+     滚动时加 .scrolling 类，停下后自动移除。
+     同时支持 WebKit（::-webkit-scrollbar）和 Firefox（scrollbar-color）。 */
+  .scrollbar-auto-hide {
+    /* Firefox：默认透明（看不见） */
+    scrollbar-color: transparent transparent;
+    scrollbar-width: auto;
   }
-  .status-sep { opacity: 0.4; }
-  .status-saving { color: #d97706; }
-  .status-saved { color: var(--cathaya-accent); }
-  .status-error { color: #dc2626; }
+  .scrollbar-auto-hide.scrolling {
+    /* Firefox：滚动时给颜色 */
+    scrollbar-color: var(--cathaya-border) transparent;
+  }
+  .scrollbar-auto-hide::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scrollbar-auto-hide::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-auto-hide::-webkit-scrollbar-thumb {
+    /* WebKit：默认透明（看不见） */
+    background: transparent;
+    border-radius: 4px;
+  }
+  .scrollbar-auto-hide.scrolling::-webkit-scrollbar-thumb {
+    /* WebKit：滚动时给颜色 */
+    background: var(--cathaya-border);
+  }
+  .scrollbar-auto-hide.scrolling::-webkit-scrollbar-thumb:hover {
+    background: var(--cathaya-muted);
+  }
+
 </style>

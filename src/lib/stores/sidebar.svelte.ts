@@ -51,6 +51,12 @@ export const sidebar = $state<{
   folders: string[];
   expanded: Set<string>;
   recent: RecentFile[];
+  /** 已加载的目录内容（响应式缓存，供 FolderTree 拉平 + 虚拟滚动用） */
+  dirListings: Map<string, DirListing>;
+  /** 正在加载的目录（去重用） */
+  loadingDirs: Set<string>;
+  /** 当前文件夹区的拉平路径列表（供 ⌘A 全选用） */
+  folderFlatPaths: string[];
 }>({
   collapsed: false,
   recentCollapsed: false,
@@ -59,7 +65,14 @@ export const sidebar = $state<{
   folders: [],
   expanded: new Set(),
   recent: [],
+  dirListings: new Map(),
+  loadingDirs: new Set(),
+  folderFlatPaths: [],
 });
+
+export function setFolderFlatPaths(paths: string[]): void {
+  sidebar.folderFlatPaths = paths;
+}
 
 const RECENT_MAX = 100;
 
@@ -201,13 +214,13 @@ export function updateRecentPath(from: string, to: string): void {
 
 // ===== 文件夹 =====
 
-export function addFolder(path: string): void {
+export async function addFolder(path: string): Promise<void> {
   if (!sidebar.folders.includes(path)) {
     sidebar.folders = [...sidebar.folders, path];
     persistFolders();
   }
-  // 默认展开
-  if (!sidebar.expanded.has(path)) toggleExpanded(path);
+  // 默认展开（等加载完再展开，避免"展开但空"）
+  if (!sidebar.expanded.has(path)) await toggleExpanded(path);
 }
 
 export function removeFolder(path: string): void {
@@ -215,14 +228,27 @@ export function removeFolder(path: string): void {
   persistFolders();
 }
 
-export function toggleExpanded(path: string): void {
-  const next = new Set(sidebar.expanded);
-  if (next.has(path)) {
+/**
+ * 展开/折叠文件夹。
+ *
+ * 展开时**先加载目录内容再改 expanded**，否则 flattenTree 的 walk 会拿不到数据，
+ * 导致「文件夹展开了但里面是空的」→ 用户以为没点上，再点一次（缓存命中才出内容）。
+ * 折叠是纯 UI 动作，不需要等。
+ */
+export async function toggleExpanded(path: string): Promise<void> {
+  const isExpanded = sidebar.expanded.has(path);
+  if (isExpanded) {
+    // 折叠：直接改，不需要等数据
+    const next = new Set(sidebar.expanded);
     next.delete(path);
+    sidebar.expanded = next;
   } else {
+    // 展开：先确保内容加载完毕，再标记展开
+    await ensureDirLoaded(path);
+    const next = new Set(sidebar.expanded);
     next.add(path);
+    sidebar.expanded = next;
   }
-  sidebar.expanded = next;
 }
 
 /** 折叠某个路径下的所有子项（右键「折叠全部子项」） */
@@ -282,11 +308,41 @@ export async function listDir(path: string, force = false): Promise<DirListing> 
   return listing;
 }
 
+/**
+ * 确保某目录已加载进响应式 sidebar.dirListings。
+ *
+ * 组件（FolderTree）通过调用这个函数来请求数据；多次调用会被 loadingDirs 去重。
+ * 失败时也会写入一条 error listing，避免组件无限重试。
+ */
+export async function ensureDirLoaded(path: string): Promise<void> {
+  if (sidebar.loadingDirs.has(path)) return;
+
+  const cached = dirCache.get(path);
+  if (cached && Date.now() - cached.at < CACHE_TTL) {
+    sidebar.dirListings.set(path, cached.listing);
+    return;
+  }
+
+  sidebar.loadingDirs = new Set(sidebar.loadingDirs).add(path);
+  try {
+    const listing = await listDir(path);
+    sidebar.dirListings.set(path, listing);
+  } catch (e) {
+    sidebar.dirListings.set(path, { path, entries: [], error: String(e) });
+  } finally {
+    const next = new Set(sidebar.loadingDirs);
+    next.delete(path);
+    sidebar.loadingDirs = next;
+  }
+}
+
 export function invalidateDirCache(path?: string): void {
   if (path) {
     dirCache.delete(path);
+    sidebar.dirListings.delete(path);
   } else {
     dirCache.clear();
+    sidebar.dirListings.clear();
   }
 }
 

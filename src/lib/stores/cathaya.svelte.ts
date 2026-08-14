@@ -8,9 +8,7 @@ import {
   getActiveTab,
   tabs,
   setTabDirty,
-  closeTabByPath,
   registerSaveFlusher,
-  type Tab,
 } from "./tabs.svelte";
 
 // 当前打开的文件（从 activeTab 派生）
@@ -326,14 +324,6 @@ export function markDirty(content: string): void {
   }
 }
 
-// 重置当前文件 dirty（保存成功后或重载后）
-export function clearDirty(): void {
-  if (currentFile.path) {
-    currentFile.dirty = null;
-    setTabDirty(currentFile.path, false);
-  }
-}
-
 // ===== 清理 =====
 
 export function cleanup(): void {
@@ -345,9 +335,4 @@ export function cleanup(): void {
     clearTimeout(autoSaveTimer);
     autoSaveTimer = null;
   }
-}
-
-// 文件被删的回调（由 sidebar 调用）
-export function onFileDeleted(path: string): void {
-  closeTabByPath(path);
 }

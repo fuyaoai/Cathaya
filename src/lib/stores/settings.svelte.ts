@@ -30,9 +30,6 @@ const DEFAULTS: Settings = {
 
 export const settings = $state<Settings>({ ...DEFAULTS });
 
-/** 加载完了没。UI 在加载完之前先按默认值渲染，避免白屏 */
-export const settingsReady = $state({ value: false });
-
 export async function initSettings(): Promise<void> {
   try {
     const s = await invoke<Partial<Settings> | null>("load_state", { key: "settings" });
@@ -44,8 +41,6 @@ export async function initSettings(): Promise<void> {
   } catch (e) {
     // 读不出来就用默认值，不该因为设置文件坏了就打不开 app
     console.warn("读取设置失败，使用默认值：", e);
-  } finally {
-    settingsReady.value = true;
   }
 }
 

@@ -1,0 +1,146 @@
+// 拉平文件夹树的单元测试。
+//
+// 覆盖：
+// - 顶层目录展开/折叠
+// - 嵌套目录递归拉平
+// - 文件扩展名过滤与 SHOWN_EXT 一致
+// - 新建占位行插入位置
+
+import { describe, expect, it, beforeEach } from "vitest";
+import { flushSync } from "svelte";
+
+import { sidebar, fsVersion, type DirListing } from "../stores/sidebar.svelte";
+import { useFlatFolders, insertCreatingRow, type FlatRow } from "./flattenTree.svelte";
+
+describe("useFlatFolders", () => {
+  function reset() {
+    sidebar.folders = [];
+    sidebar.expanded = new Set();
+    sidebar.dirListings = new Map();
+    fsVersion.n += 1;
+  }
+
+  beforeEach(reset);
+
+  function capture(): FlatRow[] {
+    let rows: FlatRow[] = [];
+    const cleanup = $effect.root(() => {
+      const getRows = useFlatFolders();
+      $effect(() => {
+        rows = getRows();
+      });
+    });
+    flushSync();
+    cleanup();
+    return rows;
+  }
+
+  function setListing(path: string, listing: DirListing) {
+    sidebar.dirListings.set(path, listing);
+    fsVersion.n += 1;
+  }
+
+  it("返回顶层目录行", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    setListing("/proj", { path: "/proj", entries: [], error: null });
+
+    const rows = capture();
+    expect(rows).toEqual([
+      { path: "/proj", name: "proj", isDir: true, depth: 0, isTopLevel: true },
+    ]);
+  });
+
+  it("折叠时不显示子项", () => {
+    sidebar.folders = ["/proj"];
+    // 不加入 expanded
+    setListing("/proj", {
+      path: "/proj",
+      entries: [{ name: "a.md", path: "/proj/a.md", is_dir: false, size: 1, modified: null, extension: "md" }],
+      error: null,
+    });
+
+    const rows = capture();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].isTopLevel).toBe(true);
+  });
+
+  it("递归展开嵌套目录", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    sidebar.expanded.add("/proj/src");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        { name: "src", path: "/proj/src", is_dir: true, size: 0, modified: null, extension: null },
+        { name: "readme.md", path: "/proj/readme.md", is_dir: false, size: 1, modified: null, extension: "md" },
+      ],
+      error: null,
+    });
+    setListing("/proj/src", {
+      path: "/proj/src",
+      entries: [
+        { name: "main.md", path: "/proj/src/main.md", is_dir: false, size: 1, modified: null, extension: "md" },
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    expect(rows.map((r) => ({ path: r.path, depth: r.depth, isDir: r.isDir }))).toEqual([
+      { path: "/proj", depth: 0, isDir: true },
+      { path: "/proj/src", depth: 1, isDir: true },
+      { path: "/proj/src/main.md", depth: 2, isDir: false },
+      { path: "/proj/readme.md", depth: 1, isDir: false },
+    ]);
+  });
+
+  it("按 SHOWN_EXT 过滤文件", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    setListing("/proj", {
+      path: "/proj",
+      entries: [
+        { name: "a.md", path: "/proj/a.md", is_dir: false, size: 1, modified: null, extension: "md" },
+        { name: "b.png", path: "/proj/b.png", is_dir: false, size: 1, modified: null, extension: "png" },
+        { name: "c.txt", path: "/proj/c.txt", is_dir: false, size: 1, modified: null, extension: "txt" },
+      ],
+      error: null,
+    });
+
+    const rows = capture();
+    const files = rows.filter((r) => !r.isDir).map((r) => r.name);
+    expect(files).toEqual(["a.md", "c.txt"]);
+  });
+
+  it("目录 listing 未加载时不卡死", () => {
+    sidebar.folders = ["/proj"];
+    sidebar.expanded.add("/proj");
+    // 故意不写 dirListings
+
+    const rows = capture();
+    expect(rows).toEqual([
+      { path: "/proj", name: "proj", isDir: true, depth: 0, isTopLevel: true },
+    ]);
+  });
+});
+
+describe("insertCreatingRow", () => {
+  it("在父目录行后插入新建占位行", () => {
+    const rows: FlatRow[] = [
+      { path: "/proj", name: "proj", isDir: true, depth: 0, isTopLevel: true },
+      { path: "/proj/a.md", name: "a.md", isDir: false, depth: 1, isTopLevel: false },
+    ];
+    const next = insertCreatingRow(rows, { parent: "/proj", type: "file" });
+    expect(next).toHaveLength(3);
+    expect(next[1].path.startsWith("__creating__@")).toBe(true);
+    expect(next[1].depth).toBe(0);
+  });
+
+  it("找不到父目录时不插入", () => {
+    const rows: FlatRow[] = [
+      { path: "/proj", name: "proj", isDir: true, depth: 0, isTopLevel: true },
+    ];
+    const next = insertCreatingRow(rows, { parent: "/other", type: "file" });
+    expect(next).toHaveLength(1);
+  });
+});

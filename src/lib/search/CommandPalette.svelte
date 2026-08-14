@@ -121,6 +121,8 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    // 挡住全局快捷键（⌘W / ⌘T / ⌘1-9…）在遮罩打开时穿透到 window
+    e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();

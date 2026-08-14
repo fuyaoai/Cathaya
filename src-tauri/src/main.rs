@@ -11,8 +11,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use cathaya_lib::{
     copy_file_inner, create_dir_inner, create_file_inner, create_watcher, delete_path_inner,
     list_dir_inner, load_state_inner, open_trash_inner, queue_pending_files, read_md_file,
-    rename_path_inner, reveal_in_finder_inner, save_state_inner, trash_path_inner, write_md_file,
-    DirListing, FileChangeEvent, FilePayload, PendingFiles, WatcherState,
+    rename_path_inner, reveal_in_finder_inner, save_state_inner, search_content_in_dirs,
+    trash_path_inner, write_md_file, ContentMatch, DirListing, FileChangeEvent, FilePayload,
+    PendingFiles, WatcherState,
 };
 
 /// 后端 → 前端：「有文件要打开，来 take」
@@ -157,6 +158,18 @@ fn save_state(
     save_state_inner(&app, &key, value)
 }
 
+// ===== 内容搜索 =====
+
+#[tauri::command(async)]
+fn search_content(
+    folders: Vec<String>,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<ContentMatch>, String> {
+    let lim = limit.unwrap_or(50);
+    Ok(search_content_in_dirs(&folders, &query, lim))
+}
+
 // ===== 从 Finder / 命令行打开文件 =====
 
 /// 前端取走待打开的文件列表（取走即清空，所以不会重复打开）
@@ -179,24 +192,6 @@ fn accept_files(app: &AppHandle, paths: Vec<String>) {
         let _ = window.show();
         let _ = window.set_focus();
     }
-}
-
-// ===== 元信息 =====
-
-#[tauri::command]
-fn get_recent_files() -> Result<Vec<String>, String> {
-    Ok(vec![]) // P2: 改走 load_state
-}
-
-#[tauri::command]
-fn get_app_info() -> serde_json::Value {
-    serde_json::json!({
-        "name": "Cathaya",
-        "version": env!("CARGO_PKG_VERSION"),
-        "platform": std::env::consts::OS,
-        "arch": std::env::consts::ARCH,
-        "stage": "P2",
-    })
 }
 
 // ===== 入口 =====
@@ -224,9 +219,8 @@ fn main() {
             open_trash,
             load_state,
             save_state,
-            get_recent_files,
-            get_app_info,
             take_pending_files,
+            search_content,
         ])
         .setup(|app| {
             eprintln!("[CATHAYA SETUP] start");

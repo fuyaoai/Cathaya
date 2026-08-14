@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { sidebar, listDir, type DirEntry } from "../stores/sidebar.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
 
@@ -20,15 +21,24 @@
   let inputEl: HTMLInputElement | null = $state(null);
   let selectedIndex = $state(0);
 
-  type Result = {
+  type FileResult = {
     name: string;
     path: string;
     parentName: string;
     score: number;
   };
 
-  let allFiles = $state<Result[]>([]);
+  type ContentResult = {
+    path: string;
+    name: string;
+    line_number: number;
+    snippet: string;
+  };
+
+  let allFiles = $state<FileResult[]>([]);
+  let contentResults = $state<ContentResult[]>([]);
   let loading = $state(false);
+  let contentLoading = $state(false);
 
   // 加载所有 sidebar 文件夹下的 .md 文件名
   $effect(() => {
@@ -38,7 +48,7 @@
 
   async function loadAllFiles() {
     loading = true;
-    const files: Result[] = [];
+    const files: FileResult[] = [];
     for (const folder of sidebar.folders) {
       await collectFiles(folder, folder.split("/").pop() || folder, files);
     }
@@ -50,7 +60,7 @@
   async function collectFiles(
     dir: string,
     parentName: string,
-    out: Result[],
+    out: FileResult[],
   ) {
     try {
       const listing = await listDir(dir);
@@ -74,6 +84,32 @@
       // 跳过无法读取的文件夹
     }
   }
+
+  // 内容搜索：query 变化时防抖调用后端
+  let searchTimeout: ReturnType<typeof setTimeout> | null = null;
+  $effect(() => {
+    const q = query.trim();
+    if (searchTimeout) clearTimeout(searchTimeout);
+    if (!q) {
+      contentResults = [];
+      contentLoading = false;
+      return;
+    }
+    contentLoading = true;
+    searchTimeout = setTimeout(async () => {
+      try {
+        const results = await invoke<ContentResult[]>("search_content", {
+          folders: sidebar.folders,
+          query: q,
+          limit: 30,
+        });
+        contentResults = results;
+      } catch {
+        contentResults = [];
+      }
+      contentLoading = false;
+    }, 300);
+  });
 
   // fuzzy 匹配
   function fuzzyScore(text: string, query: string): number {
@@ -111,47 +147,98 @@
     return score;
   }
 
-  let filtered = $derived.by(() => {
-    if (!query.trim()) {
-      // 无 query：按时间倒序（先简单：按 parentName 分组）
-      return allFiles.slice(0, 30);
-    }
-    const scored = allFiles
+  // 文件名匹配结果
+  let fileMatches = $derived.by(() => {
+    if (!query.trim()) return allFiles.slice(0, 30);
+    return allFiles
       .map((f) => ({ ...f, score: fuzzyScore(f.name, query) }))
       .filter((f) => f.score >= 0)
       .sort((a, b) => b.score - a.score)
-      .slice(0, 30);
-    return scored;
+      .slice(0, 20);
   });
 
-  // 选中索引
-  $effect(() => {
-    if (selectedIndex >= filtered.length) {
-      selectedIndex = Math.max(0, filtered.length - 1);
+  // 内容匹配：按文件去重，只取每个文件的第一条匹配
+  let contentMatchesByFile = $derived(() => {
+    const seen = new Set<string>();
+    const out: ContentResult[] = [];
+    for (const r of contentResults) {
+      if (!seen.has(r.path)) {
+        seen.add(r.path);
+        out.push(r);
+      }
     }
+    return out;
   });
+
+  let contentMatches = $derived(contentMatchesByFile());
+
+  /**
+   * 键盘导航用的一份扁平结果：文件名组在前、内容组在后。
+   * 上下键 / Enter 都走这个数组，selectedIndex 就是它的下标。
+   */
+  type FlatMatch =
+    | { kind: "file"; r: FileResult }
+    | { kind: "content"; r: ContentResult };
+
+  let combined = $derived.by<FlatMatch[]>(() => {
+    const out: FlatMatch[] = [];
+    for (const r of fileMatches) out.push({ kind: "file", r });
+    for (const r of contentMatches) out.push({ kind: "content", r });
+    return out;
+  });
+
+  // 文件名组在 combined 里的长度（内容组按钮算全局索引时要用）
+  let fileGroupLen = $derived(fileMatches.length);
+
+  /**
+   * 高亮命中词。**必须先转义再拼 HTML**——文件名和文件内容来自磁盘，
+   * 里面可以合法地含有 `<` `>` `"`（macOS 文件名不禁这些字符）。
+   * 直接拼原文本再 {@html} 的话，一个叫 `x<img src="https://…">.md` 的文件
+   * 或一段含 HTML 的内容就能往面板里注入任意标记；CSP 挡得住 script，
+   * 但 img-src 放行了 https，等于给"零网络"的 app 开了一条外传通道。
+   */
+  function escapeHtml(s: string): string {
+    return s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
 
   function highlight(text: string, query: string): string {
-    if (!query) return text;
-    const idx = text.toLowerCase().indexOf(query.toLowerCase());
-    if (idx < 0) return text;
+    if (!query) return escapeHtml(text);
+    const t = text.toLowerCase();
+    const q = query.toLowerCase();
+    const idx = t.indexOf(q);
+    if (idx < 0) return escapeHtml(text);
     return (
-      text.substring(0, idx) +
+      escapeHtml(text.substring(0, idx)) +
       "<mark>" +
-      text.substring(idx, idx + query.length) +
+      escapeHtml(text.substring(idx, idx + query.length)) +
       "</mark>" +
-      text.substring(idx + query.length)
+      escapeHtml(text.substring(idx + query.length))
     );
   }
 
-  function selectResult(idx: number) {
-    const r = filtered[idx];
-    if (!r) return;
+  function selectFileResult(r: FileResult) {
     openFileInTab(r.path);
     onClose();
   }
 
+  function selectContentResult(r: ContentResult) {
+    openFileInTab(r.path);
+    onClose();
+  }
+
+  function selectMatch(m: FlatMatch) {
+    openFileInTab(m.r.path);
+    onClose();
+  }
+
   function handleKeydown(e: KeyboardEvent) {
+    // 挡住全局快捷键（⌘W / ⌘T / ⌘1-9…）在遮罩打开时穿透到 window
+    e.stopPropagation();
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -159,30 +246,38 @@
     }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      selectedIndex = Math.min(filtered.length - 1, selectedIndex + 1);
-      scrollIntoView();
+      if (combined.length > 0) selectedIndex = (selectedIndex + 1) % combined.length;
       return;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
-      selectedIndex = Math.max(0, selectedIndex - 1);
-      scrollIntoView();
+      if (combined.length > 0) {
+        selectedIndex = (selectedIndex - 1 + combined.length) % combined.length;
+      }
       return;
     }
     if (e.key === "Enter") {
       e.preventDefault();
-      selectResult(selectedIndex);
+      const m = combined[selectedIndex] ?? combined[0];
+      if (m) selectMatch(m);
       return;
     }
   }
 
-  function scrollIntoView() {
-    // 简单粗暴：直接找 active 项
-    setTimeout(() => {
-      const el = document.querySelector(".quick-open-result.active");
-      if (el) el.scrollIntoView({ block: "nearest" });
-    }, 0);
-  }
+  // 选中项变化时滚到可见区（结果面板可能很高，键盘走到屏幕外要跟上）
+  $effect(() => {
+    const el = document.querySelector<HTMLElement>(
+      `[data-qo-index="${selectedIndex}"]`,
+    );
+    if (el) el.scrollIntoView({ block: "nearest" });
+  });
+
+  // 打字后结果变少时，把选中下标钳回有效范围
+  $effect(() => {
+    if (selectedIndex >= combined.length) {
+      selectedIndex = Math.max(0, combined.length - 1);
+    }
+  });
 
   $effect(() => {
     if (visible && inputEl) {
@@ -209,12 +304,12 @@
       tabindex="-1"
     >
       <div class="search-bar">
-        <span class="icon">🔍</span>
+        <span class="search-icon">🔍</span>
         <input
           bind:this={inputEl}
           bind:value={query}
           type="text"
-          placeholder="搜索文件名…"
+          placeholder="搜索文件名或内容…"
           onkeydown={handleKeydown}
         />
         <span class="hint">Esc</span>
@@ -223,29 +318,57 @@
       <div class="results">
         {#if loading}
           <div class="status">加载中…</div>
-        {:else if filtered.length === 0}
+        {:else if fileMatches.length === 0 && contentMatchesByFile.length === 0}
           <div class="status">
             {#if allFiles.length === 0}
               请先在侧边栏添加文件夹
+            {:else if contentLoading}
+              搜索中…
             {:else}
               没有匹配的文件
             {/if}
           </div>
         {:else}
-          {#each filtered as r, i (r.path)}
-            <button
-              class="quick-open-result"
-              class:active={i === selectedIndex}
-              onclick={() => selectResult(i)}
-              onmouseenter={() => (selectedIndex = i)}
-            >
-              <span class="file-icon">📄</span>
-              <span class="file-info">
-                <span class="file-name">{@html highlight(r.name, query)}</span>
-                <span class="file-parent">{r.parentName}</span>
-              </span>
-            </button>
-          {/each}
+          <!-- 文件名匹配 -->
+          {#if fileMatches.length > 0}
+            <div class="result-group">
+              <div class="group-label">文件名</div>
+              {#each fileMatches as r, i (r.path)}
+                <button
+                  class="quick-open-result"
+                  class:active={i === selectedIndex}
+                  data-qo-index={i}
+                  onclick={() => selectFileResult(r)}
+                  onmouseenter={() => (selectedIndex = i)}
+                >
+                  <span class="file-info">
+                    <span class="file-name">{@html highlight(r.name, query)}</span>
+                    <span class="file-parent">{r.parentName}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <!-- 内容匹配 -->
+          {#if contentMatches.length > 0}
+            <div class="result-group">
+              <div class="group-label">内容</div>
+              {#each contentMatches as r, i (r.path)}
+                <button
+                  class="quick-open-result"
+                  class:active={fileGroupLen + i === selectedIndex}
+                  data-qo-index={fileGroupLen + i}
+                  onclick={() => selectContentResult(r)}
+                  onmouseenter={() => (selectedIndex = fileGroupLen + i)}
+                >
+                  <span class="file-info">
+                    <span class="file-name">{@html highlight(r.name, query)}</span>
+                    <span class="file-snippet">{@html highlight(r.snippet, query)}</span>
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/if}
         {/if}
       </div>
 
@@ -291,7 +414,7 @@
     gap: 0.6rem;
   }
 
-  .search-bar .icon {
+  .search-bar .search-icon {
     color: var(--cathaya-muted);
   }
 
@@ -330,6 +453,23 @@
     font-size: 0.85rem;
   }
 
+  .result-group {
+    padding: 0.2rem 0;
+  }
+
+  .result-group:not(:first-child) {
+    border-top: 1px solid var(--cathaya-border);
+  }
+
+  .group-label {
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--cathaya-muted);
+    padding: 0.3rem 1rem 0.1rem;
+  }
+
   .quick-open-result {
     display: flex;
     align-items: center;
@@ -341,16 +481,12 @@
     cursor: pointer;
     text-align: left;
     font: inherit;
-    gap: 0.6rem;
   }
 
+  .quick-open-result:hover,
   .quick-open-result.active {
     background: var(--cathaya-accent);
     color: white;
-  }
-
-  .file-icon {
-    flex-shrink: 0;
   }
 
   .file-info {
@@ -373,6 +509,7 @@
     padding: 0 1px;
   }
 
+  .quick-open-result:hover .file-name :global(mark),
   .quick-open-result.active .file-name :global(mark) {
     background: rgba(255, 255, 255, 0.3);
     color: white;
@@ -383,7 +520,20 @@
     color: var(--cathaya-muted);
   }
 
-  .quick-open-result.active .file-parent {
+  .quick-open-result:hover .file-parent {
+    color: rgba(255, 255, 255, 0.7);
+  }
+
+  .file-snippet {
+    font-size: 0.75rem;
+    color: var(--cathaya-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 0.1rem;
+  }
+
+  .quick-open-result:hover .file-snippet {
     color: rgba(255, 255, 255, 0.7);
   }
 

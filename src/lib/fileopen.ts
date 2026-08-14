@@ -56,7 +56,7 @@ async function handleDropped(paths: string[]): Promise<void> {
       const listing = await invoke<{ error: string | null }>("list_dir", {
         path: p,
       });
-      if (!listing.error) addFolder(p);
+      if (!listing.error) await addFolder(p);
     } catch {
       // 不是文件夹也读不了，就当没拖这个
     }

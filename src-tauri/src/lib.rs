@@ -306,6 +306,104 @@ pub fn list_dir_inner(path: &str) -> DirListing {
     }
 }
 
+// ===== 内容搜索 =====
+
+/// 单条内容匹配结果。
+/// `line_number` 从 1 开始，`snippet` 是匹配行的原文（已 trim）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContentMatch {
+    pub path: String,
+    pub name: String,
+    pub line_number: usize,
+    pub snippet: String,
+}
+
+/// 在指定文件夹列表的所有 .md 文件里搜索内容。
+///
+/// 返回最多 `limit` 条匹配，按文件路径分组。每个文件最多返回 3 条
+/// 匹配行（避免一个大文件刷屏）。匹配是大小写不敏感的子串查找。
+pub fn search_content_in_dirs(
+    folders: &[String],
+    query: &str,
+    limit: usize,
+) -> Vec<ContentMatch> {
+    if query.trim().is_empty() {
+        return vec![];
+    }
+    let q = query.to_lowercase();
+    let mut results: Vec<ContentMatch> = vec![];
+    let mut per_file_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    for folder in folders {
+        if results.len() >= limit {
+            break;
+        }
+        let mut stack = vec![folder.clone()];
+        while let Some(dir) = stack.pop() {
+            if results.len() >= limit {
+                break;
+            }
+            let entries = match fs::read_dir(&dir) {
+                Ok(d) => d.flatten().collect::<Vec<_>>(),
+                Err(_) => continue,
+            };
+            for entry in entries {
+                if results.len() >= limit {
+                    break;
+                }
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                let meta = entry.metadata().ok();
+                if meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
+                    stack.push(path.to_string_lossy().to_string());
+                    continue;
+                }
+                // 只搜 .md / .markdown / .mdx / .txt
+                let is_text = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| matches!(e.to_lowercase().as_str(), "md" | "markdown" | "mdx" | "txt"))
+                    .unwrap_or(false);
+                if !is_text {
+                    continue;
+                }
+                // 跳过太大的文件（> 1MB 不搜内容）
+                if meta.as_ref().map(|m| m.len()).unwrap_or(0) > 1_048_576 {
+                    continue;
+                }
+                let path_str = path.to_string_lossy().to_string();
+                let count = per_file_counts.entry(path_str.clone()).or_insert(0);
+                if *count >= 3 {
+                    continue;
+                }
+                if let Ok(content) = fs::read_to_string(&path) {
+                    for (i, line) in content.lines().enumerate() {
+                        if results.len() >= limit {
+                            break;
+                        }
+                        if line.to_lowercase().contains(&q) {
+                            *count += 1;
+                            results.push(ContentMatch {
+                                path: path_str.clone(),
+                                name: name.clone(),
+                                line_number: i + 1,
+                                snippet: line.trim().chars().take(120).collect(),
+                            });
+                            if *count >= 3 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    results
+}
+
 pub fn delete_path_inner(path: &str) -> Result<(), String> {
     let p = Path::new(path);
     let metadata = fs::metadata(p).map_err(|e| format!("Failed to stat: {}", e))?;

@@ -79,6 +79,83 @@ export async function doTrashMany(paths: string[]): Promise<number> {
   return ok;
 }
 
+/** 批量移动到同一目录。返回成功数。 */
+export async function doMoveToMany(paths: string[], targetDir?: string): Promise<number> {
+  let dir = targetDir;
+  if (!dir) {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: `把 ${paths.length} 项移动到…`,
+    });
+    if (typeof picked !== "string") return 0;
+    dir = picked;
+  }
+
+  let ok = 0;
+  const failed: string[] = [];
+  for (const p of paths) {
+    const dest = `${dir.replace(/\/$/, "")}/${baseName(p)}`;
+    if (dest === p) {
+      ok += 1;
+      continue;
+    }
+    try {
+      await renamePath(p, dest);
+      renameTabTitle(p, dest);
+      ok += 1;
+    } catch {
+      failed.push(baseName(p));
+    }
+  }
+  if (ok > 0) showToast(`已移动 ${ok} 项到 ${baseName(dir)}`);
+  if (failed.length > 0) showError(`有 ${failed.length} 项失败：${failed.join("、")}`);
+  return ok;
+}
+
+/** 批量创建副本。返回成功数。 */
+export async function doCopyMany(paths: string[]): Promise<number> {
+  let ok = 0;
+  const failed: string[] = [];
+  for (const p of paths) {
+    try {
+      await copyFile(p);
+      ok += 1;
+    } catch {
+      failed.push(baseName(p));
+    }
+  }
+  if (ok > 0) showToast(`已创建 ${ok} 份副本`);
+  if (failed.length > 0) showError(`有 ${failed.length} 项失败：${failed.join("、")}`);
+  return ok;
+}
+
+/**
+ * 批量永久删除：弹一次确认，逐条执行。
+ */
+export async function doDeletePermanentlyMany(paths: string[]): Promise<number> {
+  const ok = await confirm(
+    `永久删除 ${paths.length} 项？此操作无法撤销，也不进废纸篓。`,
+    { title: "永久删除", kind: "warning", okLabel: "永久删除", cancelLabel: "取消" },
+  );
+  if (!ok) return 0;
+
+  let success = 0;
+  const failed: string[] = [];
+  for (const p of paths) {
+    try {
+      await deletePathPermanently(p);
+      closeTabByPath(p);
+      success += 1;
+    } catch {
+      failed.push(baseName(p));
+    }
+  }
+  if (success > 0) showToast(`已永久删除 ${success} 项`);
+  if (failed.length > 0) showError(`有 ${failed.length} 项失败：${failed.join("、")}`);
+  return success;
+}
+
 /**
  * 永久删除：这个**必须**确认，因为真的找不回来了。
  * 用 Tauri 的原生对话框，不用浏览器 confirm()。
