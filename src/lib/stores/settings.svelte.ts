@@ -13,6 +13,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 
+export type ThemeMode = "light" | "dark" | "system";
+
 export type Settings = {
   /** 顶栏左边的 🌲 标志 */
   showBrand: boolean;
@@ -28,6 +30,17 @@ export type Settings = {
    * 注意：打开不受信任的 HTML 时建议关闭。
    */
   allowHtmlScripts: boolean;
+  /**
+   * 外观：亮色 / 暗色 / 跟随系统。侧边栏底栏那个三格开关改的就是这个。
+   * 落地方式见 applyTheme()。
+   */
+  themeMode: ThemeMode;
+  /**
+   * 「新建」文件默认存到哪个文件夹。
+   * null = 还没设过；此时第一次点新建会让用户选一次文件夹，然后记成默认值
+   * （而不是每次新建都弹一个保存对话框——那是这个设置想消掉的摩擦）。
+   */
+  defaultSaveDir: string | null;
 };
 
 const DEFAULTS: Settings = {
@@ -36,9 +49,39 @@ const DEFAULTS: Settings = {
   useTabs: true,
   followSymlinks: true,
   allowHtmlScripts: true,
+  themeMode: "system",
+  defaultSaveDir: null,
 };
 
 export const settings = $state<Settings>({ ...DEFAULTS });
+
+// ===== 主题落地 =====
+//
+// CSS 只认 <html data-theme="light"> / "dark" 两个确定值，
+// 「跟随系统」在这里用 matchMedia 解析掉（理由见 global.css 注释）。
+
+// typeof 双重判断不是防御洁癖：测试环境（jsdom/node）里有 window 但**没有**
+// matchMedia，只判断 window 存在会让所有 import 到 settings 的测试文件直接崩。
+const darkQuery =
+  typeof window !== "undefined" && typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+export function applyTheme(): void {
+  if (typeof document === "undefined") return;
+  const mode = settings.themeMode;
+  const dark = mode === "dark" || (mode === "system" && !!darkQuery?.matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  try {
+    localStorage.setItem("cathaya.themeMode", mode);
+  } catch {
+    // localStorage 只是首帧防闪的镜像，写不进去不影响功能
+  }
+}
+
+// 系统主题变了要跟着变——但只在 themeMode === "system" 时有意义，
+// applyTheme 内部已经判断了，这里无脑重算即可。
+darkQuery?.addEventListener("change", () => applyTheme());
 
 export async function initSettings(): Promise<void> {
   try {
@@ -49,11 +92,15 @@ export async function initSettings(): Promise<void> {
       settings.useTabs = s.useTabs ?? DEFAULTS.useTabs;
       settings.followSymlinks = s.followSymlinks ?? DEFAULTS.followSymlinks;
       settings.allowHtmlScripts = s.allowHtmlScripts ?? DEFAULTS.allowHtmlScripts;
+      settings.themeMode = s.themeMode ?? DEFAULTS.themeMode;
+      settings.defaultSaveDir = s.defaultSaveDir ?? DEFAULTS.defaultSaveDir;
     }
   } catch (e) {
     // 读不出来就用默认值，不该因为设置文件坏了就打不开 app
     console.warn("读取设置失败，使用默认值：", e);
   }
+  // settings.json 是权威值，覆盖 index.html 里那个 localStorage 镜像的猜测
+  applyTheme();
 }
 
 async function persist(): Promise<void> {
@@ -74,15 +121,22 @@ async function persist(): Promise<void> {
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
   if (settings[key] === value) return;
   settings[key] = value;
+  if (key === "themeMode") applyTheme();
   void persist();
 }
 
-export function toggleSetting(key: keyof Settings): void {
+/** 只有布尔开关能 toggle（themeMode / defaultSaveDir 得用 setSetting） */
+type BooleanKeys = {
+  [K in keyof Settings]: Settings[K] extends boolean ? K : never;
+}[keyof Settings];
+
+export function toggleSetting(key: BooleanKeys): void {
   setSetting(key, !settings[key]);
 }
 
 /** 恢复默认值（设置面板底部那个按钮） */
 export function resetSettings(): void {
   Object.assign(settings, DEFAULTS);
+  applyTheme();
   void persist();
 }

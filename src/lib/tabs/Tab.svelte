@@ -82,33 +82,35 @@
 </button>
 
 <style>
+  /* 标签之间不画竖线（顶栏整块无线条）。间距靠 padding，
+     当前标签靠 surface 底色 + 圆角"浮起来"，和悬浮侧边栏是同一套语言。 */
   .tab {
     display: flex;
     align-items: center;
     gap: 0.4rem;
+    margin: 0.15rem 0.1rem 0;
     padding: 0.3rem 0.7rem;
     background: transparent;
     border: none;
-    border-right: 1px solid var(--cathaya-border);
+    border-radius: 7px;
     color: var(--cathaya-muted);
     font-size: 0.8rem;
     cursor: pointer;
     max-width: 220px;
     min-width: 80px;
     position: relative;
-    height: 100%;
     -webkit-app-region: no-drag;
   }
 
   .tab:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
     color: var(--cathaya-fg);
   }
 
   .tab.active {
-    background: var(--cathaya-bg);
+    background: var(--cathaya-surface);
     color: var(--cathaya-fg);
-    border-bottom: 2px solid var(--cathaya-accent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   }
 
   .icon {

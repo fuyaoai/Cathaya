@@ -13,6 +13,7 @@
   import { createExtensions } from "./extensions";
   import { editorToMarkdown, markdownToEditor } from "./markdown";
   import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
+  import { setActiveEditor } from "./activeEditor.svelte";
   import {
     currentFile,
     triggerAutoSave,
@@ -71,6 +72,8 @@
   onMount(() => {
     editor = createEditor(largeDoc);
     editorLargeDoc = largeDoc;
+    // 让编辑器外面的组件（页面内搜索条）能拿到实例
+    setActiveEditor(editor);
     // 编辑器刚建出来是空的，强制下面的 $effect 重灌一次
     lastLoadedPath = null;
     lastLoadedRevision = -1;
@@ -95,6 +98,7 @@
     const content = currentFile.content;
     editor.destroy();
     editor = createEditor(target);
+    setActiveEditor(editor);
     // 重灌当前内容（setContent 带 emitUpdate:false，不触发 onUpdate）
     suppressUpdate = true;
     try {
@@ -152,6 +156,7 @@
 
   onDestroy(() => {
     if (serializeTimer) clearTimeout(serializeTimer);
+    setActiveEditor(null);
     editor?.destroy();
   });
 </script>
@@ -193,18 +198,13 @@
     font-weight: 600;
   }
 
-  /* 高亮 */
+  /* 高亮。颜色走 --cathaya-warn-*，暗色由 <html data-theme> 切换，
+     所以这里不需要 @media (prefers-color-scheme) —— 那个会无视用户
+     在侧边栏底栏手选的亮/暗模式。 */
   :global(.ProseMirror mark) {
-    background: #fff3a3;
-    color: inherit;
+    background: var(--cathaya-warn-bg);
+    color: var(--cathaya-warn-fg);
     padding: 0.05em 0.15em;
     border-radius: 2px;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(.ProseMirror mark) {
-      background: #5a4a00;
-      color: #fff3a3;
-    }
   }
 </style>

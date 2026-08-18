@@ -4,6 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Cathaya</title>
+    <script>
+      // 首帧防闪：themeMode 的权威存储是 settings.json，但那个是异步读的
+      // （走 Rust invoke），等读完再上色会先闪一帧亮色。所以 setSetting
+      // 额外把 themeMode 镜像进 localStorage（同步可读），这里先用镜像值
+      // 定一个 data-theme。两边不一致时以 settings.json 为准（initSettings
+      // 读完会再 applyTheme 一次覆盖）。
+      (function () {
+        var dark = false;
+        try {
+          var m = localStorage.getItem("cathaya.themeMode") || "system";
+          dark =
+            m === "dark" ||
+            (m === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+        } catch (e) {
+          /* localStorage 被禁用就退回亮色 */
+        }
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>
