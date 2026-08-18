@@ -33,7 +33,7 @@
   import { showToast } from "../stores/toast.svelte";
   import { currentFile } from "../stores/cathaya.svelte";
   import { openFileInTab, newTab } from "../stores/tabs.svelte";
-  import { settings } from "../stores/settings.svelte";
+  import { settings, setSetting, type ThemeMode } from "../stores/settings.svelte";
   import {
     selection,
     toggleSelect,
@@ -54,6 +54,17 @@
   import { SEP, type MenuItem } from "./menu";
   import { doCopy, doDeletePermanently, doMoveTo, doRename, doTrash } from "./fileops";
   import { recentBulkMenu, foldersBulkMenu } from "./BulkMenu";
+
+  // 底栏左边那个齿轮要唤起设置面板，而面板的开关状态住在 App.svelte
+  // （和 ⌘, / 命令面板共用一个），所以这里只往上抛一个回调，不自己存状态。
+  let { onOpenSettings }: { onOpenSettings: () => void } = $props();
+
+  /** 底栏右边的外观三格。as const 让 icon 推断成字面量类型，能直接喂给 Icon */
+  const themeOptions = [
+    { mode: "light", icon: "sun", title: "亮色" },
+    { mode: "dark", icon: "moon", title: "暗色" },
+    { mode: "system", icon: "monitor", title: "跟随系统" },
+  ] as const satisfies readonly { mode: ThemeMode; icon: string; title: string }[];
 
   onMount(() => {
     initSidebar();
@@ -563,6 +574,34 @@
         </div>
       {/if}
     </div>
+
+    <!-- ===== 底栏：左设置，右外观三格 ===== -->
+    <footer class="sidebar-foot">
+      <button
+        class="foot-btn"
+        onclick={onOpenSettings}
+        title="⌘, 设置"
+        aria-label="设置"
+      >
+        <Icon name="gear" size={15} />
+      </button>
+
+      <!-- 三格连体开关：太阳 / 月亮 / 显示器（跟随系统），当前项高亮 -->
+      <div class="theme-seg" role="group" aria-label="外观">
+        {#each themeOptions as opt (opt.mode)}
+          <button
+            class="seg-cell"
+            class:active={settings.themeMode === opt.mode}
+            onclick={() => setSetting("themeMode", opt.mode)}
+            title={opt.title}
+            aria-label={opt.title}
+            aria-pressed={settings.themeMode === opt.mode}
+          >
+            <Icon name={opt.icon} size={14} />
+          </button>
+        {/each}
+      </div>
+    </footer>
   {/if}
 </aside>
 
@@ -571,30 +610,41 @@
 {/if}
 
 <style>
+  /* 悬浮卡片：不贴边、不用分割线，靠圆角 + 阴影和背景区分层次。
+     （老大明确要求「整体是一整块一致的东西，尽量不要线条分割」，
+       所以这里没有 border，只有极轻的 surface 色差和阴影。） */
   .sidebar {
     width: 280px;
     flex-shrink: 0;
-    border-right: 1px solid var(--cathaya-border);
     background: var(--cathaya-surface);
+    border-radius: 12px;
+    box-shadow: var(--cathaya-float-shadow);
+    margin: 0 0 0.7rem 0.7rem;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transition: width 0.15s ease;
+    transition: width 0.15s ease, margin 0.15s ease;
     position: relative;
   }
 
+  /* 折叠 = 整条收掉并消失（不是缩成图标栏）。
+     margin 也要归零，否则内容区左边会留一条 0.7rem 的空白，
+     看起来像"没收干净"。 */
   .sidebar.collapsed {
     width: 0;
-    border-right: none;
+    margin: 0;
+    box-shadow: none;
   }
 
-  /* 右侧宽度拖拽手柄：视觉上 1px 高亮，命中区 5px */
+  /* 右侧宽度拖拽手柄：命中区 6px。
+     贴 right:0 而不是 -2px —— 卡片有 overflow:hidden + 圆角，
+     溢出到外面的部分会被裁掉，抓不到。 */
   .sidebar-resizer {
     position: absolute;
-    right: -2px;
+    right: 0;
     top: 0;
     bottom: 0;
-    width: 5px;
+    width: 6px;
     cursor: ew-resize;
     z-index: 5;
   }
@@ -617,6 +667,67 @@
   .sidebar-body.dragging {
     user-select: none;
     cursor: row-resize;
+  }
+
+  /* ===== 底栏：左设置齿轮，右外观三格 =====
+     没有 border-top —— 卡片内部同样不要分割线，靠 padding 拉开距离。 */
+  .sidebar-foot {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.4rem 0.55rem 0.5rem;
+  }
+
+  .foot-btn {
+    width: 28px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: 6px;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+  }
+  .foot-btn:hover {
+    background: var(--cathaya-hover);
+    color: var(--cathaya-fg);
+  }
+
+  /* 连体三格：外层给底色和圆角，里面三个 cell 无边框紧挨着，
+     选中的那个用 surface 色 + 阴影"浮起来"（macOS 分段控件的做法）。 */
+  .theme-seg {
+    display: flex;
+    background: var(--cathaya-hover);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .seg-cell {
+    width: 28px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: 5px;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+
+  .seg-cell:hover {
+    color: var(--cathaya-fg);
+  }
+
+  .seg-cell.active {
+    background: var(--cathaya-surface);
+    color: var(--cathaya-accent);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
 
   .pane {

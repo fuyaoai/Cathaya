@@ -143,13 +143,14 @@
 {/if}
 
 <style>
+  /* 和背景同色、无边框：整个窗口是"一整块"，标签栏不该在顶栏和正文之间
+     再切一刀。哪个标签是当前的，靠 Tab.svelte 里的选中样式表达。 */
   .tab-bar {
     flex-shrink: 0;
     display: flex;
     align-items: stretch;
     height: 32px;
-    background: var(--cathaya-surface);
-    border-bottom: 1px solid var(--cathaya-border);
+    background: transparent;
     overflow: hidden;
     -webkit-app-region: no-drag;
   }
@@ -183,7 +184,7 @@
     width: 32px;
     background: none;
     border: none;
-    border-left: 1px solid var(--cathaya-border);
+    border-radius: 6px;
     color: var(--cathaya-muted);
     font-size: 1.1rem;
     cursor: pointer;
@@ -192,6 +193,6 @@
 
   .new-tab:hover {
     color: var(--cathaya-fg);
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 </style>

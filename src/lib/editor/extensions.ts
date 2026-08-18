@@ -26,11 +26,15 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { common, createLowlight } from "lowlight";
 
 import { MarkdownExtension } from "./markdown";
+import { SearchHighlight } from "./searchHighlight";
 
 export function createExtensions(opts: { largeDoc?: boolean } = {}): Extensions {
   const { largeDoc = false } = opts;
   return [
     MarkdownExtension,
+    // 页面内搜索（⌘F）的高亮。纯 Decoration，不进文档也不进历史，
+    // 所以大文档模式也保留——它只在有关键词时才干活。
+    SearchHighlight,
     StarterKit.configure({
       // 大文档模式：启用 StarterKit 自带的普通 CodeBlock（无高亮），
       // 否则禁用（用下面带语法高亮的 CodeBlockLowlight）

@@ -11,6 +11,7 @@
   要不要把某个功能删掉。说明写清楚，几周后回来看才知道当初在犹豫什么。
 -->
 <script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
   import {
     settings,
     setSetting,
@@ -21,7 +22,10 @@
   let { visible, onClose }: { visible: boolean; onClose: () => void } = $props();
 
   type Row = {
-    key: keyof Settings;
+    /** 只列布尔开关；非布尔的设置（默认存储位置）单独渲染 */
+    key: {
+      [K in keyof Settings]: Settings[K] extends boolean ? K : never;
+    }[keyof Settings];
     label: string;
     desc: string;
     /** 关掉之后是什么效果，用大白话写 */
@@ -73,6 +77,19 @@
       ],
     },
   ];
+
+  // ===== 默认存储位置 =====
+  //
+  // 「新建」（顶栏 ＋ 图标 / ⌘N）会直接在这个文件夹里建「未命名.md」并打开，
+  // 一个对话框都不弹。没设过的话，第一次点新建会让选一次，然后自动记在这里。
+  async function pickDefaultSaveDir() {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: "选择新建文件的默认存储位置",
+    });
+    if (typeof picked === "string") setSetting("defaultSaveDir", picked);
+  }
 
   function handleKeydown(e: KeyboardEvent) {
     // 别让 ⌘W / ⌘T 之类的全局快捷键在面板开着时穿透过去
@@ -130,6 +147,35 @@
             {/each}
           </section>
         {/each}
+
+        <!-- 非布尔设置：单独一段，不进上面那个 groups 循环 -->
+        <section class="group">
+          <h3 class="group-title">新建文件</h3>
+          <div class="path-row">
+            <div class="row-text">
+              <span class="row-label">默认存储位置</span>
+              <span class="row-desc">
+                点顶栏的 ＋（或 ⌘N）新建时，文件直接存到这个文件夹，不弹对话框。
+              </span>
+              <span class="row-path" class:unset={!settings.defaultSaveDir}>
+                {settings.defaultSaveDir ?? "还没设置（第一次新建时会让你选一次）"}
+              </span>
+            </div>
+            <div class="path-actions">
+              <button class="reset-btn" onclick={pickDefaultSaveDir}>
+                选择文件夹…
+              </button>
+              {#if settings.defaultSaveDir}
+                <button
+                  class="reset-btn"
+                  onclick={() => setSetting("defaultSaveDir", null)}
+                >
+                  清除
+                </button>
+              {/if}
+            </div>
+          </div>
+        </section>
       </div>
 
       <footer class="settings-foot">
@@ -259,6 +305,35 @@
     color: var(--cathaya-muted);
     opacity: 0.8;
     line-height: 1.45;
+  }
+
+  /* 默认存储位置那一行：左边说明，右边按钮 */
+  .path-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.8rem;
+    padding: 0.55rem 0.6rem;
+  }
+
+  .row-path {
+    margin-top: 0.2rem;
+    font-family: "SF Mono", Menlo, monospace;
+    font-size: 0.73rem;
+    color: var(--cathaya-fg);
+    word-break: break-all;
+  }
+
+  .row-path.unset {
+    font-family: inherit;
+    color: var(--cathaya-muted);
+    font-style: italic;
+  }
+
+  .path-actions {
+    flex-shrink: 0;
+    display: flex;
+    gap: 0.35rem;
   }
 
   .settings-foot {
