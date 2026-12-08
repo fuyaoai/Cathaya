@@ -39,6 +39,8 @@ export type RecentFile = {
   path: string;
   name: string;
   openedAt: number; // unix timestamp
+  /** 文件最后修改时间（unix ms）。排序用（打开不改排序，修改才浮顶）；未知时回退 openedAt */
+  modifiedAt?: number;
   pinned?: boolean;
 };
 
@@ -167,22 +169,67 @@ async function persistUi(): Promise<void> {
 /**
  * 加入最近列表。
  *
+ * **重排策略（防跳动）**：打开一个**已在列表里**的文件只刷新 openedAt/modifiedAt，
+ * **不改变位置**——纯阅读不该让列表乱跳（老大 2026-11-02 拍板，对齐 Bear/Apple Notes
+ * 的「按修改时间排 + 延迟重排」做法）。真正的重排在 flushRecentOrder()，
+ * 只在「切换到另一个文件」或「应用启动」时统一应用。
+ * 只有**首次打开**（列表里没有）才从顶部插入——那是有意的导航动作。
+ *
  * 截断规则：只对**未置顶**的项做 100 条上限，置顶项永不被挤掉（PRD §3.1.3 区域 1）。
- * 所以不能简单 slice 整个数组 —— 那会把置顶项一起切掉。
  */
-export function addToRecent(path: string): void {
+export function addToRecent(path: string, mtimeMs?: number): void {
   const name = path.split("/").pop() || path;
   const existing = sidebar.recent.find((r) => r.path === path);
-  const rest = sidebar.recent.filter((r) => r.path !== path);
+
+  if (existing) {
+    // 原地刷新，不动位置
+    sidebar.recent = sidebar.recent.map((r) =>
+      r.path === path
+        ? { ...r, openedAt: Date.now(), modifiedAt: mtimeMs ?? r.modifiedAt }
+        : r,
+    );
+    persistRecent();
+    return;
+  }
 
   const head: RecentFile = {
     path,
     name,
     openedAt: Date.now(),
-    ...(existing?.pinned ? { pinned: true } : {}),
+    modifiedAt: mtimeMs ?? Date.now(),
   };
 
-  sidebar.recent = capRecent([head, ...rest]);
+  sidebar.recent = capRecent([head, ...sidebar.recent]);
+  persistRecent();
+}
+
+/**
+ * 记录「文件被修改」：只刷新 modifiedAt，**不重排**。
+ * 浮顶动作统一由 flushRecentOrder() 在切换文件/启动时应用。
+ * 只改内存不落盘——这是高频路径（自动保存每几秒一次），落盘统一推迟到 flush，
+ * 退出前没来得及 flush 顶多损失一点排序信息，无内容损失。
+ */
+export function touchRecentModified(path: string, mtimeMs: number): void {
+  sidebar.recent = sidebar.recent.map((r) =>
+    r.path === path ? { ...r, modifiedAt: mtimeMs } : r,
+  );
+}
+
+/**
+ * 把「修改过」的文件浮到它们该在的位置：置顶优先，其余按 modifiedAt（回退 openedAt）降序。
+ * 稳定排序：键相同的项保持原相对顺序，不会莫名互摸。
+ */
+export function flushRecentOrder(): void {
+  const stamp = (r: RecentFile): number => r.modifiedAt ?? r.openedAt;
+  const sorted = [...sidebar.recent].sort((a, b) => {
+    if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
+    return stamp(b) - stamp(a);
+  });
+  // 顺序没变就不落盘，省一次写盘
+  if (sorted.length === sidebar.recent.length && sorted.every((r, i) => r === sidebar.recent[i])) {
+    return;
+  }
+  sidebar.recent = sorted;
   persistRecent();
 }
 
@@ -511,6 +558,8 @@ function ensureDirListener(): void {
 
 export async function initSidebar(): Promise<void> {
   await loadPersistedState();
+  // 启动时按修改时间归位一次（旧数据没有 modifiedAt → 等价于保持原序，平滑迁移）
+  flushRecentOrder();
   ensureDirListener();
   syncDirWatcher();
 }

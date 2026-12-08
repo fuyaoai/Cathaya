@@ -13,6 +13,7 @@
      所以这里自己监听 keydown/keyup，不能只看打开时那一下的 event.altKey。
 -->
 <script lang="ts">
+  import { fade } from "svelte/transition";
   import type { MenuEntry, MenuItem } from "./menu";
 
   let {
@@ -95,6 +96,7 @@
   bind:this={menuEl}
   class="context-menu"
   style="left: {pos.left}px; top: {pos.top}px;"
+  transition:fade={{ duration: 80 }}
   onclick={(e) => e.stopPropagation()}
   onkeydown={(e) => e.stopPropagation()}
   oncontextmenu={(e) => e.preventDefault()}
@@ -130,7 +132,7 @@
     background: var(--cathaya-surface);
     border: 1px solid var(--cathaya-border);
     border-radius: 6px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--cathaya-shadow-2);
     padding: 4px;
     font-size: 0.85rem;
     outline: none;
@@ -149,6 +151,7 @@
     cursor: pointer;
     border-radius: 4px;
     font: inherit;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .label {
@@ -164,7 +167,7 @@
   }
 
   .item:hover:not(:disabled) {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 
@@ -173,11 +176,11 @@
   }
 
   .item.danger {
-    color: #dc2626;
+    color: var(--cathaya-danger);
   }
 
   .item.danger:hover:not(:disabled) {
-    background: #dc2626;
+    background: var(--cathaya-danger-solid);
     color: white;
   }
 

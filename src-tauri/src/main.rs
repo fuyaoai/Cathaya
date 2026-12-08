@@ -8,12 +8,18 @@ use std::path::PathBuf;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
+// macOS 红绿灯重定位。放在这里（而不是 lib.rs）是因为它只服务于窗口创建流程，
+// 和下面 builder 的 setup / on_window_event 是一件事。
+#[cfg(target_os = "macos")]
+mod traffic_lights;
+
 use cathaya_lib::{
     copy_file_inner, create_dir_inner, create_dir_watcher, create_file_inner, create_watcher,
-    delete_path_inner, list_dir_inner, load_state_inner, open_trash_inner, queue_pending_files,
-    read_md_file, rename_path_inner, reveal_in_finder_inner, save_state_inner,
+    delete_path_inner, list_dir_inner, list_files_in_dirs, load_state_inner, open_trash_inner,
+    queue_pending_files, read_md_file, rename_path_inner, reveal_in_finder_inner, save_state_inner,
     search_content_in_dirs, trash_path_inner, write_md_file, ContentMatch, DirChangedEvent,
-    DirListing, DirWatcherState, FileChangeEvent, FilePayload, PendingFiles, WatcherState,
+    DirListing, DirWatcherState, FileChangeEvent, FileListItem, FilePayload, PendingFiles,
+    WatcherState,
 };
 
 /// 调试日志：只在 debug 构建输出。
@@ -56,7 +62,16 @@ const BEFORE_CLOSE_EVENT: &str = "cathaya://before-close";
 #[tauri::command(async)]
 fn read_file(path: String) -> Result<FilePayload, String> {
     let content = read_md_file(&path)?;
-    Ok(FilePayload { path, content })
+    let modified = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
+    Ok(FilePayload {
+        path,
+        content,
+        modified,
+    })
 }
 
 #[tauri::command(async)]
@@ -224,6 +239,13 @@ fn search_content(
     Ok(search_content_in_dirs(&folders, &query, lim))
 }
 
+/// ⌘P 的候选文件清单：一次调用递归列出全部可打开文件。
+/// 替代旧前端「每个目录发一次 list_dir」的遍历（大目录上那是几百次 IPC）。
+#[tauri::command(async)]
+fn list_all_files(folders: Vec<String>) -> Vec<FileListItem> {
+    list_files_in_dirs(&folders)
+}
+
 // ===== 从 Finder / 命令行打开文件 =====
 
 /// 前端取走待打开的文件列表（取走即清空，所以不会重复打开）
@@ -267,6 +289,20 @@ fn main() {
                 api.prevent_close();
                 let _ = window.emit(BEFORE_CLOSE_EVENT, ());
             }
+
+            // 窗口尺寸一变，AppKit 就把标题栏容器重新布局一遍、把我们挪好的
+            // 红绿灯冲回默认位置，所以这里必须重新摆一次。
+            // 进/出全屏也走这个事件（少了这一处，出全屏后红绿灯就跳回去了）。
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                if let Ok(ns_window) = window.ns_window() {
+                    traffic_lights::position(
+                        ns_window,
+                        traffic_lights::PAD_X,
+                        traffic_lights::CENTER_Y,
+                    );
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             read_file,
@@ -288,6 +324,7 @@ fn main() {
             save_state,
             take_pending_files,
             search_content,
+            list_all_files,
         ])
         .setup(|app| {
             dprintln!("[CATHAYA SETUP] start");
@@ -312,6 +349,14 @@ fn main() {
                     dprintln!("[CATHAYA SETUP] found 'main' window, showing");
                     let _ = window.show();
                     let _ = window.set_focus();
+                    // 红绿灯挪进侧边栏卡片里（详见 traffic_lights.rs）
+                    if let Ok(ns_window) = window.ns_window() {
+                        traffic_lights::position(
+                            ns_window,
+                            traffic_lights::PAD_X,
+                            traffic_lights::CENTER_Y,
+                        );
+                    }
                 } else {
                     dprintln!("[CATHAYA SETUP] NO 'main' window found!");
                 }

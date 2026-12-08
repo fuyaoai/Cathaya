@@ -58,7 +58,7 @@
   </span>
   <span class="title">{tab.title}</span>
   {#if tab.dirty}
-    <span class="dirty-dot" title="未保存">●</span>
+    <span class="dirty-dot" title="未保存"></span>
   {/if}
   <span
     class="close"
@@ -77,7 +77,7 @@
     tabindex="0"
     title="关闭"
   >
-    ×
+    <Icon name="xmark" size={10} />
   </span>
 </button>
 
@@ -100,6 +100,10 @@
     min-width: 80px;
     position: relative;
     -webkit-app-region: no-drag;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      box-shadow var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .tab:hover {
@@ -127,8 +131,11 @@
   }
 
   .dirty-dot {
-    color: #d97706;
-    font-size: 0.7em;
+    /* 用真圆点而不是文本 ●：字形随字体变，圆点永远正圆 */
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cathaya-warning);
     flex-shrink: 0;
   }
 
@@ -140,8 +147,8 @@
     align-items: center;
     justify-content: center;
     border-radius: 3px;
-    font-size: 0.9em;
     color: var(--cathaya-muted);
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .close:hover {
@@ -150,7 +157,7 @@
   }
 
   .tab.active .close:hover {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 </style>

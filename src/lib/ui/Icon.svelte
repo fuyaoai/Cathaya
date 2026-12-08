@@ -11,6 +11,7 @@
     | "gear"
     | "folder"
     | "document"
+    | "dots"
     | "chevron-down"
     | "chevron-right"
     | "plus"
@@ -66,6 +67,14 @@
       d="M4 1.6h5.2L12.6 5v9.2a1.2 1.2 0 0 1-1.2 1.2H4a1.2 1.2 0 0 1-1.2-1.2V2.8A1.2 1.2 0 0 1 4 1.6z"
     />
     <path d="M9.2 1.6V5h3.4" />
+  {:else if name === "dots"}
+    <!-- ⋯ 更多操作。之前各处用文本「⋯」，字体会影响渲染、竖向对齐也难控制，
+         换成 SVG 填充圆点和全套图标保持一致 -->
+    <g fill="currentColor" stroke="none">
+      <circle cx="3" cy="8" r="1.2" />
+      <circle cx="8" cy="8" r="1.2" />
+      <circle cx="13" cy="8" r="1.2" />
+    </g>
   {:else if name === "chevron-down"}
     <path d="m4 6 4 4 4-4" />
   {:else if name === "chevron-right"}

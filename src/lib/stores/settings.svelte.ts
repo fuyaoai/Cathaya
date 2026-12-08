@@ -15,6 +15,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type ThemeMode = "light" | "dark" | "system";
 
+/** 编辑器正文字体：系统黑体 / 衬线（长文阅读友好） */
+export type EditorFont = "system" | "serif";
+
 export type Settings = {
   /** 顶栏左边的 🌲 标志 */
   showBrand: boolean;
@@ -41,6 +44,12 @@ export type Settings = {
    * （而不是每次新建都弹一个保存对话框——那是这个设置想消掉的摩擦）。
    */
   defaultSaveDir: string | null;
+  /** 编辑器正文字体。默认系统黑体（和界面一致） */
+  editorFont: EditorFont;
+  /** 编辑器正文字号（px）。默认 15，与全局基准一致 */
+  editorFontSize: number;
+  /** 编辑器正文行宽（px，正文栏的最大宽度）。默认 800，即改造前的固定值 */
+  editorLineWidth: number;
 };
 
 const DEFAULTS: Settings = {
@@ -51,6 +60,9 @@ const DEFAULTS: Settings = {
   allowHtmlScripts: true,
   themeMode: "system",
   defaultSaveDir: null,
+  editorFont: "system",
+  editorFontSize: 15,
+  editorLineWidth: 800,
 };
 
 export const settings = $state<Settings>({ ...DEFAULTS });
@@ -94,6 +106,9 @@ export async function initSettings(): Promise<void> {
       settings.allowHtmlScripts = s.allowHtmlScripts ?? DEFAULTS.allowHtmlScripts;
       settings.themeMode = s.themeMode ?? DEFAULTS.themeMode;
       settings.defaultSaveDir = s.defaultSaveDir ?? DEFAULTS.defaultSaveDir;
+      settings.editorFont = s.editorFont ?? DEFAULTS.editorFont;
+      settings.editorFontSize = s.editorFontSize ?? DEFAULTS.editorFontSize;
+      settings.editorLineWidth = s.editorLineWidth ?? DEFAULTS.editorLineWidth;
     }
   } catch (e) {
     // 读不出来就用默认值，不该因为设置文件坏了就打不开 app

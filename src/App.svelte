@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { open, confirm } from "@tauri-apps/plugin-dialog";
+  import { confirm } from "@tauri-apps/plugin-dialog";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { invoke } from "@tauri-apps/api/core";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onMount, onDestroy } from "svelte";
+  import { slide } from "svelte/transition";
 
   import TiptapEditor from "./lib/editor/TiptapEditor.svelte";
   import HtmlViewer from "./lib/editor/HtmlViewer.svelte";
@@ -23,6 +24,20 @@
   import { showToast } from "./lib/stores/toast.svelte";
   import { initFileOpen } from "./lib/fileopen";
 
+  // 全局快捷键 / 新建文件 / 导出流程都已抽成独立模块（M2.5 结构清理），
+  // App 只负责接线：按钮/命令 → 模块函数，键盘 → shortcuts.ts。
+  import { onGlobalKeydown, type ShortcutActions } from "./lib/shortcuts";
+  import { createAndOpenNewFile } from "./lib/newFile";
+  import { pickAndAddFolder, pickOpenFile } from "./lib/dialogs";
+  import {
+    exportFlow,
+    showExport,
+    closeExportDialog,
+    beginPrint,
+    finishPrint,
+  } from "./lib/export/exportFlow.svelte";
+  import { zen } from "./lib/stores/zen.svelte";
+
   import {
     currentFile,
     charCount,
@@ -33,17 +48,9 @@
     keepLocalAndOverwriteDisk,
     externalChangeNotice,
     initFileSync,
-    getEditorContent,
     LARGE_DOC_THRESHOLD,
   } from "./lib/stores/cathaya.svelte";
-  import {
-    toggleSidebar,
-    addFolder,
-    revealInFinder,
-    createNewFile,
-    listDir,
-    baseName,
-  } from "./lib/stores/sidebar.svelte";
+  import { sidebar, toggleSidebar, revealInFinder } from "./lib/stores/sidebar.svelte";
   import {
     tabs,
     getActiveTab,
@@ -53,7 +60,7 @@
     openFileInTab,
     hasAnyDirty,
   } from "./lib/stores/tabs.svelte";
-  import { settings, initSettings, setSetting } from "./lib/stores/settings.svelte";
+  import { settings, initSettings } from "./lib/stores/settings.svelte";
 
   // 设置要尽早读，否则顶栏会先按默认值画一帧再跳。
   // 不 await：这里是模块初始化期，await 不了；读完之后 $state 变化会自己重画。
@@ -75,30 +82,13 @@
   let isHtmlFile = $derived(activeTab?.path ? /\.html?$/i.test(activeTab.path) : false);
   let isPdfFile = $derived(activeTab?.path ? /\.pdf$/i.test(activeTab.path) : false);
 
-  // 顶栏"打开 .md"按钮
-  async function pickAndOpenFile() {
-    const selected = await open({
-      multiple: false,
-      filters: [
-        { name: "Markdown", extensions: ["md", "markdown", "mdx"] },
-        { name: "HTML", extensions: ["html", "htm"] },
-        { name: "纯文本", extensions: ["txt", "text"] },
-      ],
-    });
-    if (typeof selected === "string") {
-      openFileInTab(selected);
-    }
-  }
+  // 顶栏没有「打开」按钮（访达双击就能开，理由见 lib/newFile.ts 顶部注释）；
+  // 新建流程（含「未命名.md」挑名与默认存储位置）在 lib/newFile.ts。
 
-  async function pickAndOpenFolder() {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "选择文件夹",
-    });
-    if (typeof selected === "string") {
-      await addFolder(selected);
-    }
+  /** ⌘O：选一个文件直接打开 */
+  async function openPickedFile() {
+    const path = await pickOpenFile();
+    if (path) openFileInTab(path);
   }
 
   // ===== 新建文件 =====
@@ -107,55 +97,8 @@
   // 双击就行（Cathaya 已经注册成 .md 的可选打开方式），app 里再放一个入口
   // 是重复的。真正缺的是「新建」。⌘O / 快速打开 ⌘P 仍然保留，只是不占顶栏位置。
   //
-  // 新建的摩擦点在「存哪」。每次弹保存对话框太烦，所以引入
-  // settings.defaultSaveDir：设过一次之后，点新建 = 直接在那个文件夹里
-  // 建一个「未命名.md」并打开，零对话框。第一次点（还没设过）才让选一次文件夹，
-  // 并把它记成默认值——而不是报错说"你得先去设置里配一下"。
-
-  /** 在 dir 里找一个没被占用的「未命名.md」/「未命名 2.md」… */
-  async function freeUntitledName(dir: string): Promise<string> {
-    // create_file 遇到同名会直接报错（不覆盖，见 lib.rs create_file_inner），
-    // 所以这里先读一遍目录挑好名字，而不是靠 try/catch 试错。
-    let taken = new Set<string>();
-    try {
-      const listing = await listDir(dir, true);
-      taken = new Set(listing.entries.map((e) => e.name));
-    } catch {
-      // 目录读不了就直接用基础名，让 create_file 去报真正的错
-    }
-    if (!taken.has("未命名.md")) return "未命名.md";
-    for (let i = 2; i < 1000; i += 1) {
-      const name = `未命名 ${i}.md`;
-      if (!taken.has(name)) return name;
-    }
-    // 一个目录里 1000 个未命名文件属于不该发生的情况，用时间戳兜底
-    return `未命名 ${Date.now()}.md`;
-  }
-
-  async function createAndOpenNewFile() {
-    let dir = settings.defaultSaveDir;
-
-    if (!dir) {
-      const picked = await open({
-        directory: true,
-        multiple: false,
-        title: "选择新建文件的默认存储位置",
-      });
-      if (typeof picked !== "string") return; // 用户取消，什么都不做
-      dir = picked;
-      setSetting("defaultSaveDir", dir);
-      showToast(`默认存储位置已设为「${baseName(dir)}」，以后新建直接存这里`);
-    }
-
-    try {
-      const path = await createNewFile(dir, await freeUntitledName(dir));
-      await openFileInTab(path);
-    } catch (e) {
-      // 最常见的原因是默认目录被删/改名了。提示里点明这一点，
-      // 否则用户只会看到一句"新建失败"不知道该去哪改。
-      showToast(`新建失败：${e}。可在设置里改默认存储位置`);
-    }
-  }
+  // 新建流程（含「未命名.md」挑名与默认存储位置的首次设置）已抽到 lib/newFile.ts，
+  // 这里的 createAndOpenNewFile 是从那里导入的。
 
   // P3 遮罩状态
   let quickOpenVisible = $state(false);
@@ -169,29 +112,9 @@
   }
 
   // ===== 导出 PDF =====
-
-  let exportVisible = $state(false);
-  let exportHtml = $state<string | null>(null);
-  // 导出内容 + 路径（传给预览弹窗；打印时用编辑器最新内容）
-  let exportMarkdown = $state("");
-  let exportFilePath = $state("");
-
-  function showExport() {
-    // 只对 Markdown 文件开放导出
-    if (!activeTab?.path || /\.(html?|htm|pdf)$/i.test(activeTab.path)) {
-      showToast("导出 PDF 仅支持 Markdown 文件");
-      return;
-    }
-    // 用编辑器最新内容（防抖窗口里的几键不丢），预览弹窗自己解析 front matter
-    exportMarkdown = getEditorContent() ?? currentFile.content;
-    exportFilePath = currentFile.path ?? "";
-    exportVisible = true;
-  }
-
-  function handleExport(html: string) {
-    exportVisible = false;
-    exportHtml = html;
-  }
+  //
+  // 状态与流程在 lib/export/exportFlow.svelte.ts；App 里只把命令面板/右键
+  // 菜单的「导出 PDF…」接到 showExport(activeTab?.path) 上。
 
   // ===== 内容区右上角 ⋯ 菜单 =====
   //
@@ -238,7 +161,7 @@
       disabled: !canExport,
       onClick: () => {
         contentMenu = null;
-        showExport();
+        showExport(activeTab?.path);
       },
     },
     SEP,
@@ -286,120 +209,41 @@
     }
   }
 
-  function handleKeydown(e: KeyboardEvent) {
-    const cmd = e.metaKey || e.ctrlKey;
-
-    // ⌘, 设置（macOS 通用约定）
-    if (cmd && e.key === ",") {
-      e.preventDefault();
-      if (settingsVisible) settingsVisible = false;
-      else showSettings();
-      return;
-    }
-
-    // 设置面板开着时，别让其他全局快捷键继续生效。
-    // 面板自己也 stopPropagation 了，但那只挡得住焦点在面板里的情况；
-    // 面板刚打开、焦点还在 body 上时事件是直接到 window 的，所以这里再兜一层。
-    if (settingsVisible) {
-      if (e.key === "Escape") settingsVisible = false;
-      return;
-    }
-
-    // ⌘P 快速打开
-    if (cmd && e.key === "p" && !e.shiftKey) {
-      e.preventDefault();
-      showQuickOpen();
-      return;
-    }
-
-    // ⌘⇧P 命令面板
-    if (cmd && e.shiftKey && (e.key === "P" || e.key === "p")) {
-      e.preventDefault();
-      showCommandPalette();
-      return;
-    }
-
-    // ⌘T 新标签（单文件模式下没有"多个标签"这回事，直接不响应）
-    if (cmd && e.key === "t" && !e.shiftKey) {
-      e.preventDefault();
-      if (settings.useTabs) newTab();
-      return;
-    }
-
-    // ⌘W 关闭当前标签。
-    // 单文件模式下没有别的标签可以退回去，关掉就会变成"没有任何标签"这种
-    // 死状态（而且那个界面提示按 ⌘T，但 ⌘T 在单文件模式下是关掉的）。
-    // 所以这里关完立刻补一个空白标签，语义变成"关闭当前文件"。
-    //
-    // closeTab 现在是 async（关之前要落盘），补空白标签必须等它 resolve 之后再做：
-    // 同步写的话 tabs.list.length 读到的是"还没关掉"的旧长度，补不上。
-    if (cmd && e.key === "w" && !e.shiftKey) {
-      e.preventDefault();
-      void (async () => {
-        if (activeTab) await closeTab(activeTab.id);
-        if (!settings.useTabs && tabs.list.length === 0) newTab();
-      })();
-      return;
-    }
-
-    // ⌘N 新建文件（存到 settings.defaultSaveDir）
-    if (cmd && e.key === "n" && !e.shiftKey) {
-      e.preventDefault();
-      void createAndOpenNewFile();
-      return;
-    }
-
-    // ⌘F 页面内查找。
-    // 搜索条开着时再按一次不是关掉，而是重新聚焦+全选输入框
-    // （macOS 的通用行为，方便直接改关键词）——那个逻辑在 DocSearch 里，
-    // 这里只负责把 visible 置真并让它的 $effect 重跑。
-    if (cmd && e.key === "f" && !e.shiftKey) {
-      e.preventDefault();
-      showDocSearch();
-      return;
-    }
-
-    // ⌘O 打开文件。
-    // 顶栏已经没有「打开」按钮了（访达双击就能开），但快捷键留着——
-    // 键盘用户的肌肉记忆不该被 UI 精简顺手砍掉。
-    if (cmd && e.key === "o" && !e.shiftKey) {
-      e.preventDefault();
-      pickAndOpenFile();
-      return;
-    }
-
-    // ⌘⇧O 加文件夹
-    if (cmd && e.shiftKey && (e.key === "O" || e.key === "o")) {
-      e.preventDefault();
-      pickAndOpenFolder();
-      return;
-    }
-
-    // ⌘S 保存
-    if (cmd && e.key === "s" && !e.shiftKey) {
-      e.preventDefault();
-      saveFile();
-      return;
-    }
-
-    // ⌘\ 折叠侧边栏
-    if (cmd && e.key === "\\") {
-      e.preventDefault();
-      toggleSidebar();
-      return;
-    }
-
-    // ⌘1-9 切标签
-    if (cmd && /^[1-9]$/.test(e.key)) {
-      e.preventDefault();
-      if (!settings.useTabs) return;
-      const idx = parseInt(e.key, 10) - 1;
-      if (idx < tabs.list.length) {
-        void activateTab(tabs.list[idx].id);
-      }
-      return;
-    }
+  // ===== 全局快捷键接线 =====
+  //
+  // 快捷键的完整清单和判定逻辑在 lib/shortcuts.ts；这里只提供动作表。
+  // 关闭标签的补充逻辑留在这里（要读 activeTab / settings / tabs 三个本地状态）：
+  // 单文件模式下没有别的标签可以退回去，关掉就会变成"没有任何标签"这种
+  // 死状态（而且那个界面提示按 ⌘T，但 ⌘T 在单文件模式下是关掉的）。
+  // 所以这里关完立刻补一个空白标签，语义变成"关闭当前文件"。
+  //
+  // closeTab 现在是 async（关之前要落盘），补空白标签必须等它 resolve 之后再做：
+  // 同步写的话 tabs.list.length 读到的是"还没关掉"的旧长度，补不上。
+  async function closeActiveTabAction() {
+    if (activeTab) await closeTab(activeTab.id);
+    if (!settings.useTabs && tabs.list.length === 0) newTab();
   }
+
+  const shortcutActions: ShortcutActions = {
+    settingsOpen: () => settingsVisible,
+    setSettingsOpen: (open) => (settingsVisible = open),
+    showSettings,
+    showQuickOpen,
+    showCommandPalette,
+    anyOverlayOpen: () =>
+      settingsVisible ||
+      quickOpenVisible ||
+      commandPaletteVisible ||
+      exportFlow.visible,
+    toggleSidebar,
+    newFile: () => void createAndOpenNewFile(),
+    pickOpenFile: () => void openPickedFile(),
+    pickOpenFolder: () => void pickAndAddFolder(),
+    save: () => void saveFile(),
+    findInDoc: showDocSearch,
+    newTab: () => newTab(),
+    closeActiveTab: () => void closeActiveTabAction(),
+  };
 
   let disposeFileOpen: (() => void) | null = null;
   let disposeBeforeClose: UnlistenFn | null = null;
@@ -438,8 +282,11 @@
     await invoke("close_ready");
   }
 
+  /** 交给 window 的稳定引用：注册/移除必须是同一个函数 */
+  const onKeydown = (e: KeyboardEvent) => onGlobalKeydown(e, shortcutActions);
+
   onMount(() => {
-    window.addEventListener("keydown", handleKeydown);
+    window.addEventListener("keydown", onKeydown);
     window.addEventListener("beforeunload", handleBeforeUnload);
     disposeFileOpen = initFileOpen();
     void (async () => {
@@ -450,7 +297,7 @@
   });
 
   onDestroy(() => {
-    window.removeEventListener("keydown", handleKeydown);
+    window.removeEventListener("keydown", onKeydown);
     window.removeEventListener("beforeunload", handleBeforeUnload);
     disposeFileOpen?.();
     disposeBeforeClose?.();
@@ -489,101 +336,113 @@
   );
 </script>
 
-<main class="cathaya-shell">
+<main class="cathaya-shell" class:zen={zen.active}>
   <!--
-    顶栏：和背景同色、无边框——整个窗口要看起来是"一整块"，
-    分层全靠悬浮的侧边栏卡片来表达（老大的要求）。
-    这一条同时是窗口拖拽区（data-tauri-drag-region）。
+    红绿灯右边的三个图标：折叠 / 搜索 / 新建。
+
+    视觉上它们落在侧边栏卡片顶部的留白里（和红绿灯同一行，都"在框里面"），
+    但 DOM 上**故意不在卡片内部**——绝对定位挂在 shell 这一层。
+    理由是「折叠按钮的鸡生蛋」：折叠时整张卡片会从 DOM 里消失，
+    按钮跟着消失就没有任何地方能把侧边栏叫回来了。
+    挂在 shell 上，折叠后红绿灯和这三个按钮原地不动，只是框没了。
   -->
-  <header class="cathaya-topbar" data-tauri-drag-region>
-    <!--
-      红绿灯右边的三个图标：折叠 / 搜索 / 新建。
-      为什么放在这里而不是侧边栏卡片内部：折叠按钮一旦跟着侧边栏消失，
-      就没有地方能把侧边栏叫回来了。所以这三个常驻在窗口这一层。
-    -->
-    <div class="window-actions">
-      <button
-        class="icon-btn"
-        onclick={toggleSidebar}
-        title="⌘\ 折叠/展开侧边栏"
-        aria-label="折叠或展开侧边栏"
-      >
-        <Icon name="sidebar" size={15} />
-      </button>
-      <button
-        class="icon-btn"
-        onclick={showQuickOpen}
-        title="⌘P 快速打开"
-        aria-label="快速打开"
-      >
-        <Icon name="search" size={15} />
-      </button>
-      <button
-        class="icon-btn"
-        onclick={createAndOpenNewFile}
-        title="⌘N 新建 Markdown 文件"
-        aria-label="新建"
-      >
-        <Icon name="file-plus" size={15} />
-      </button>
-    </div>
+  <div class="window-actions">
+    <button
+      class="icon-btn"
+      onclick={toggleSidebar}
+      title="⌘\ 折叠/展开侧边栏"
+      aria-label="折叠或展开侧边栏"
+    >
+      <Icon name="sidebar" size={15} />
+    </button>
+    <button
+      class="icon-btn"
+      onclick={showQuickOpen}
+      title="⌘P 快速打开"
+      aria-label="快速打开"
+    >
+      <Icon name="search" size={15} />
+    </button>
+    <button
+      class="icon-btn"
+      onclick={createAndOpenNewFile}
+      title="⌘N 新建 Markdown 文件"
+      aria-label="新建"
+    >
+      <Icon name="file-plus" size={15} />
+    </button>
+  </div>
 
-    {#if settings.showBrand}
-      <div class="brand">
-        <span class="logo"><Icon name="tree" size={15} /></span>
-      </div>
-    {/if}
-
-    <!-- 中间：文件名信息 -->
-    {#if settings.showFilePath}
-      <div class="file-info">
-        {#if currentFileName}
-          <span class="file-name">{currentFileName}</span>
-          <span class="file-path">{currentDir}</span>
-        {:else}
-          <span class="no-file">未打开文件</span>
-        {/if}
-      </div>
-    {:else}
-      <div class="topbar-spacer"></div>
-    {/if}
-  </header>
-
-  {#if settings.useTabs}
-    <TabBar />
-  {/if}
-
-  {#if externalChangeNotice.visible}
-    <div class="external-change-bar" role="alert">
-      <span class="bar-icon"><Icon name="warning" size={15} /></span>
-      <span class="bar-msg">磁盘上的文件已被外部修改</span>
-      <div class="bar-actions">
-        <button class="bar-btn primary" onclick={reloadFromDisk}>
-          重新加载
-        </button>
-        <button class="bar-btn" onclick={keepLocalAndOverwriteDisk}>
-          保留我的改动
-        </button>
-      </div>
-    </div>
-  {/if}
-
-  {#if isLargeDoc && largeDocNotice}
-    <div class="large-doc-bar" role="status">
-      <span class="bar-msg">大文档模式：已关闭代码高亮与排版优化，保证编辑流畅</span>
-      <div class="bar-actions">
-        <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
-          知道了
-        </button>
-      </div>
-    </div>
-  {/if}
-
-  <!-- 主体：侧边栏 + 主内容 -->
+  <!-- 主体：侧边栏卡片（顶到窗口最上面）+ 右侧一整列 -->
   <div class="cathaya-body">
     <Sidebar onOpenSettings={showSettings} />
 
-    <section class="cathaya-content">
+    <div class="cathaya-main">
+      <!--
+        顶栏：和背景同色、无边框——整个窗口要看起来是"一整块"，
+        分层全靠悬浮的侧边栏卡片来表达（老大的要求）。
+        这一条同时是窗口拖拽区（data-tauri-drag-region）。
+
+        侧边栏折叠时它变成窗口最左边的东西，得自己给红绿灯 + 三个按钮让位，
+        否则文件名会被压在它们底下（.no-sidebar）。
+      -->
+      <header
+        class="cathaya-topbar"
+        class:no-sidebar={sidebar.collapsed}
+        data-tauri-drag-region
+      >
+        {#if settings.showBrand}
+          <div class="brand">
+            <span class="logo"><Icon name="tree" size={15} /></span>
+          </div>
+        {/if}
+
+        <!-- 中间：文件名信息 -->
+        {#if settings.showFilePath}
+          <div class="file-info">
+            {#if currentFileName}
+              <span class="file-name">{currentFileName}</span>
+              <span class="file-path">{currentDir}</span>
+            {:else}
+              <span class="no-file">未打开文件</span>
+            {/if}
+          </div>
+        {:else}
+          <div class="topbar-spacer"></div>
+        {/if}
+      </header>
+
+      {#if settings.useTabs}
+        <TabBar />
+      {/if}
+
+      {#if externalChangeNotice.visible}
+        <div class="external-change-bar" role="alert" transition:slide={{ duration: 150 }}>
+          <span class="bar-icon"><Icon name="warning" size={15} /></span>
+          <span class="bar-msg">磁盘上的文件已被外部修改</span>
+          <div class="bar-actions">
+            <button class="bar-btn primary" onclick={reloadFromDisk}>
+              重新加载
+            </button>
+            <button class="bar-btn" onclick={keepLocalAndOverwriteDisk}>
+              保留我的改动
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      {#if isLargeDoc && largeDocNotice}
+        <div class="large-doc-bar" role="status" transition:slide={{ duration: 150 }}>
+          <span class="bar-msg">大文档模式：已关闭代码高亮与排版优化，保证编辑流畅</span>
+          <div class="bar-actions">
+            <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
+              知道了
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      <section class="cathaya-content">
       {#if activeTab && activeTab.path}
         {#if isPdfFile}
           <PdfViewer />
@@ -609,15 +468,15 @@
               <button class="welcome-btn secondary" onclick={showQuickOpen}>
                 快速打开 ⌘P
               </button>
-              <button class="welcome-btn secondary" onclick={pickAndOpenFolder}>
+              <button class="welcome-btn secondary" onclick={() => void pickAndAddFolder()}>
                 添加文件夹到侧边栏
               </button>
             </div>
             <p class="welcome-shortcut">
               {#if settings.useTabs}
-                ⌘N 新建 · ⌘P 搜索 · ⌘T 新标签 · ⌘W 关闭 · ⌘1-9 切标签
+                ⌘N 新建 · ⌘P 搜索 · ⌘T 新标签 · ⌘W 关闭 · ⌘⇧Z 沉浸 · ⌘1-9 切标签
               {:else}
-                ⌘N 新建 · ⌘P 搜索 · ⌘F 页面内查找 · ⌘\ 侧边栏 · ⌘, 设置
+                ⌘N 新建 · ⌘P 搜索 · ⌘F 页面内查找 · ⌘⇧Z 沉浸 · ⌘\ 侧边栏 · ⌘, 设置
               {/if}
             </p>
           </div>
@@ -647,7 +506,7 @@
             title="更多操作"
             aria-label="更多操作"
           >
-            ⋯
+            <Icon name="dots" size={15} />
           </button>
         </div>
       {/if}
@@ -668,6 +527,7 @@
         <span class="status-chars">{charCount.chars} 字符 · {charCount.words} 词</span>
       </div>
     </section>
+    </div>
   </div>
 </main>
 
@@ -677,24 +537,18 @@
   onClose={closeOverlays}
   onShowQuickOpen={showQuickOpen}
   onShowSettings={showSettings}
-  onShowExport={showExport}
+  onShowExport={() => showExport(activeTab?.path)}
 />
 <SettingsPanel visible={settingsVisible} onClose={() => (settingsVisible = false)} />
 <ExportDialog
-  visible={exportVisible}
-  markdown={exportMarkdown}
-  filePath={exportFilePath}
-  onClose={() => (exportVisible = false)}
-  onExport={handleExport}
+  visible={exportFlow.visible}
+  markdown={exportFlow.markdown}
+  filePath={exportFlow.filePath}
+  onClose={closeExportDialog}
+  onExport={beginPrint}
 />
-{#if exportHtml}
-  <PrintView
-    html={exportHtml}
-    onDone={() => {
-      exportHtml = null;
-      showToast("导出流程已结束：如已在打印面板选择「存储为 PDF」，文件即保存成功");
-    }}
-  />
+{#if exportFlow.html}
+  <PrintView html={exportFlow.html} onDone={finishPrint} />
 {/if}
 {#if contentMenu}
   <ContextMenu
@@ -713,11 +567,49 @@
     height: 100vh;
     width: 100vw;
     background: var(--cathaya-bg);
+    /* .window-actions 绝对定位挂在这上面 */
+    position: relative;
+  }
+
+  /* ===== 沉浸模式（Zen，⌘⇧Z / 命令面板）=====
+     全屏只剩光标和文字（PRD §3.1.5）：侧边栏/标签栏/状态栏/右上角菜单全部隐藏。
+     几个不显然的决定：
+     - 红绿灯是系统画的收不掉，编辑器顶部留出它的位置（4.5rem）；
+     - 顶栏不隐藏、只缩成一条 14px 的拖拽区——不然沉浸里连窗口都拖不动；
+     - 侧边栏用 display:none 而不是真折叠，退出时原样回来，不动用户折叠状态；
+     - 警示条（外部修改/大文档）刻意保留：重要的磁盘级提醒不该被沉浸吞掉。 */
+  .cathaya-shell.zen .window-actions,
+  .cathaya-shell.zen .content-actions,
+  .cathaya-shell.zen .content-status,
+  .cathaya-shell.zen :global(.tab-bar) {
+    display: none;
+  }
+  .cathaya-shell.zen :global(.sidebar) {
+    display: none;
+  }
+  .cathaya-shell.zen .cathaya-topbar {
+    min-height: 14px;
+    padding: 0;
+    gap: 0;
+  }
+  .cathaya-shell.zen .brand,
+  .cathaya-shell.zen .file-info,
+  .cathaya-shell.zen .topbar-spacer {
+    display: none;
+  }
+  .cathaya-shell.zen .cathaya-main {
+    padding-top: 0;
+  }
+  .cathaya-shell.zen :global(.cathaya-editor) {
+    padding-top: 4.5rem;
   }
 
   /* 顶栏。
      没有 border-bottom、也不用 --cathaya-surface 当底色 ——
-     窗口从上到下是同一块 --cathaya-bg，唯一"浮起来"的东西是侧边栏卡片。 */
+     窗口从上到下是同一块 --cathaya-bg，唯一"浮起来"的东西是侧边栏卡片。
+
+     现在它在侧边栏**右边**（不再横跨整个窗口顶部），所以不用给红绿灯让位：
+     红绿灯落在侧边栏卡片的顶部留白里。 */
   .cathaya-topbar {
     flex-shrink: 0;
     display: flex;
@@ -725,14 +617,31 @@
     padding: 0.45rem 1rem;
     background: transparent;
     gap: 0.8rem;
-    padding-left: 5.2rem; /* 给 macOS 红绿灯按钮让位 */
+    min-height: var(--cathaya-titlebar-h);
+    box-sizing: border-box;
     -webkit-app-region: drag;
     user-select: none;
   }
 
-  /* 红绿灯右边的图标行：折叠 / 搜索 / 新建 */
+  /* 侧边栏折叠后顶栏成了最左边的元素，红绿灯 + 三个按钮就压在它身上了，
+     这时候才需要让位（宽度 = 红绿灯区 + 三个按钮 + 一点余量）。 */
+  .cathaya-topbar.no-sidebar {
+    padding-left: 11.2rem;
+  }
+
+  /* 红绿灯右边的图标行：折叠 / 搜索 / 新建。
+     绝对定位在 shell 左上角，和红绿灯同一行——展开时看起来在侧边栏
+     卡片的框里，折叠后卡片没了它还在原地（见 markup 里的注释）。 */
   .window-actions {
-    flex-shrink: 0;
+    position: absolute;
+    top: var(--cathaya-card-gap);
+    /* 给 macOS 红绿灯让位：= traffic_lights.rs 的 PAD_X(17) + 三颗按钮铺开
+       的宽度(~54) + 14 的呼吸位。改 PAD_X 的话这里要跟着挪。
+       竖向不用管：top + height/2 = card-gap + titlebar-h/2 = CENTER_Y，
+       和红绿灯自动同一条水平线。 */
+    left: 85px;
+    height: var(--cathaya-titlebar-h);
+    z-index: 30;
     display: flex;
     align-items: center;
     gap: 0.1rem;
@@ -753,10 +662,17 @@
     cursor: pointer;
     color: var(--cathaya-muted);
     -webkit-app-region: no-drag;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease,
+      transform var(--cathaya-motion-fast) ease;
   }
   .icon-btn:hover {
     color: var(--cathaya-fg);
     background: var(--cathaya-hover);
+  }
+  .icon-btn:active {
+    transform: scale(0.92);
   }
 
   .brand {
@@ -816,10 +732,18 @@
     font-size: 0.8rem;
     cursor: pointer;
     color: inherit;
+    transition: background-color var(--cathaya-motion-fast) ease;
+  }
+  .bar-btn:hover {
+    /* 两个警示条的底色一深一浅，用中性半透明叠一层在两边都成立 */
+    background: rgba(127, 127, 127, 0.15);
   }
   .bar-btn.primary {
     background: currentColor;
     color: var(--cathaya-bg);
+  }
+  .bar-btn.primary:hover {
+    filter: brightness(1.06);
   }
 
   /* 大文档模式提示条（PRD §8.1）：中性配色，和"外部修改"的警示条区分开。
@@ -842,6 +766,16 @@
     min-height: 0;
     display: flex;
     overflow: hidden;
+  }
+  /* 侧边栏右边的一整列：顶栏 / 标签栏 / 提示条 / 内容区。
+     padding-top 和卡片的上边距一样，这样顶栏文字和卡片顶部留白在同一条线上。 */
+  .cathaya-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-top: var(--cathaya-card-gap);
   }
   .cathaya-content {
     flex: 1;
@@ -868,17 +802,22 @@
     border: none;
     border-radius: 6px;
     color: var(--cathaya-muted);
-    font-size: 1.05rem;
-    font-weight: 600;
-    line-height: 1;
     cursor: pointer;
-    opacity: 0.6;
+    opacity: 0.75;
+    transition:
+      opacity var(--cathaya-motion-fast) ease,
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .content-dots:hover {
     opacity: 1;
     color: var(--cathaya-fg);
     background: var(--cathaya-hover);
+  }
+
+  .content-dots:active {
+    transform: scale(0.92);
   }
 
   .content-status {
@@ -898,9 +837,13 @@
     z-index: 10;
   }
   .content-status .status-sep { opacity: 0.4; }
-  .content-status .status-saving { color: #d97706; }
+  .content-status .status-saving { color: var(--cathaya-warning); }
   .content-status .status-saved { color: var(--cathaya-accent); }
-  .content-status .status-error { color: #dc2626; }
+  .content-status .status-error {
+    /* 出错是状态栏里唯一需要"被看见"的状态：加粗后从整行弱化里碑出来 */
+    color: var(--cathaya-danger);
+    font-weight: 600;
+  }
 
   /* 欢迎页 */
   .welcome {
@@ -942,6 +885,8 @@
     gap: 0.6rem;
     align-items: center;
   }
+  /* 主按钮手感（M2.5）：hover 是"同色系加深 + 轻微上浮"，不再是 opacity 渐隐
+     （透明度变化看起来像按钮坏了）；active 压回原位并再深一档。 */
   .welcome-btn {
     padding: 0.6rem 1.4rem;
     border: none;
@@ -949,18 +894,40 @@
     font-size: 0.95rem;
     cursor: pointer;
     min-width: 220px;
-    transition: opacity 0.15s;
+    transition:
+      background-color var(--cathaya-motion-base) var(--cathaya-motion-ease),
+      box-shadow var(--cathaya-motion-base) var(--cathaya-motion-ease),
+      transform var(--cathaya-motion-fast) var(--cathaya-motion-ease),
+      border-color var(--cathaya-motion-base) ease;
   }
   .welcome-btn.primary {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  }
+  .welcome-btn.primary:hover {
+    background: color-mix(in srgb, var(--cathaya-accent-fill) 90%, #000);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+    transform: translateY(-1px);
+  }
+  .welcome-btn.primary:active {
+    background: color-mix(in srgb, var(--cathaya-accent-fill) 82%, #000);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+    transform: translateY(0);
   }
   .welcome-btn.secondary {
     background: transparent;
     color: var(--cathaya-fg);
     border: 1px solid var(--cathaya-border);
   }
-  .welcome-btn:hover { opacity: 0.85; }
+  .welcome-btn.secondary:hover {
+    background: var(--cathaya-hover);
+    border-color: var(--cathaya-muted);
+  }
+  .welcome-btn.secondary:active {
+    transform: translateY(0.5px);
+  }
   .welcome-shortcut {
     margin-top: 0.8rem;
     color: var(--cathaya-muted);
@@ -968,37 +935,6 @@
     font-family: "SF Mono", Menlo, monospace;
   }
 
-  /* ===== 通用滚动条自动隐藏 =====
-     用法：给滚动容器加 use:autoHideScrollbar，容器默认隐藏滚动条，
-     滚动时加 .scrolling 类，停下后自动移除。
-     同时支持 WebKit（::-webkit-scrollbar）和 Firefox（scrollbar-color）。 */
-  .scrollbar-auto-hide {
-    /* Firefox：默认透明（看不见） */
-    scrollbar-color: transparent transparent;
-    scrollbar-width: auto;
-  }
-  .scrollbar-auto-hide.scrolling {
-    /* Firefox：滚动时给颜色 */
-    scrollbar-color: var(--cathaya-border) transparent;
-  }
-  .scrollbar-auto-hide::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  .scrollbar-auto-hide::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .scrollbar-auto-hide::-webkit-scrollbar-thumb {
-    /* WebKit：默认透明（看不见） */
-    background: transparent;
-    border-radius: 4px;
-  }
-  .scrollbar-auto-hide.scrolling::-webkit-scrollbar-thumb {
-    /* WebKit：滚动时给颜色 */
-    background: var(--cathaya-border);
-  }
-  .scrollbar-auto-hide.scrolling::-webkit-scrollbar-thumb:hover {
-    background: var(--cathaya-muted);
-  }
+  /* ===== 滚动条自动隐藏的样式在 global.css（作用域原因，见那边的注释） ===== */
 
 </style>

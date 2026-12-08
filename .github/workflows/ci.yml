@@ -3,7 +3,7 @@
 # 只跑本机已经验证过能跑绿的三件事，不多加：
 #   pnpm check  —— svelte-check，280 files 0 errors
 #   pnpm test   —— vitest，前端竞态回归测试
-#   cargo test  —— 14 个测试（13 个单元 + fsync 代价测量）
+#   cargo test  —— 78 个测试（根 crate 15 + cathaya-core 47 + cathaya-cli 契约 16）
 #
 # 故意**没有**加的：
 #   - cargo fmt --check / clippy：本机连 rustfmt 组件都没装，我没法先验证
@@ -61,4 +61,8 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      # ⚠️ `--workspace` 不能省：src-tauri 现在是 workspace 根 package，
+      # 底下还有 crates/cathaya-core 和 crates/cathaya-cli。不加这个参数
+      # cargo **只测根 package**，那两个 crate 的 63 个测试会静默不跑——
+      # CI 全绿但 CLI 的契约（JSON 字段名、退出码、隐私闸门）根本没人守。
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace

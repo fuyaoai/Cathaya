@@ -545,7 +545,7 @@
   }
 
   .root-header:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
     color: var(--cathaya-fg);
   }
 
@@ -580,6 +580,7 @@
     font-size: 0.85rem;
     line-height: 1.4;
     box-sizing: border-box;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .entry.renaming,
@@ -600,7 +601,7 @@
   }
 
   .entry:not(.renaming):not(.creating):hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 
   .entry.current-file,
@@ -613,13 +614,13 @@
   .entry.selected:hover,
   .root-header.selected,
   .root-header.selected:hover {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 
   .entry.selected.current-file,
   .entry.selected.current-file:hover {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
     border-left: 3px solid rgba(255, 255, 255, 0.6);
   }
@@ -665,7 +666,7 @@
   }
 
   .link-mark.loop {
-    color: #d97706;
+    color: var(--cathaya-warning);
     opacity: 0.95;
   }
 
@@ -692,7 +693,7 @@
   }
 
   .entry.loop .name {
-    color: #d97706;
+    color: var(--cathaya-warning);
   }
 
   .checkbox {
