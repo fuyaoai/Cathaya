@@ -1,6 +1,6 @@
 // 最近列表「防跳动」排序策略的行为测试。
 //
-// 被测的行为（老大 2026-11-02 拍板）：
+// 被测的行为（作者 2026-11-02 拍板）：
 //   - 打开一个已在列表里的文件：只刷新 openedAt/modifiedAt，**不改变位置**
 //   - 保存（touchRecentModified）：只记时间，不重排
 //   - flushRecentOrder()：置顶优先，其余按 modifiedAt（回退 openedAt）降序

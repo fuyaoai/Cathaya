@@ -621,7 +621,7 @@
 
 <style>
   /* 悬浮卡片：不贴边、不用分割线，靠圆角 + 阴影和背景区分层次。
-     （老大明确要求「整体是一整块一致的东西，尽量不要线条分割」，
+     （作者明确要求「整体是一整块一致的东西，尽量不要线条分割」，
        所以这里没有 border，只有极轻的 surface 色差和阴影。） */
   .sidebar {
     width: 280px;
@@ -629,7 +629,7 @@
     background: var(--cathaya-surface);
     border-radius: var(--cathaya-card-radius);
     box-shadow: var(--cathaya-shadow-1);
-    /* 上下缝隙一致（老大的要求），卡片看起来是"居中悬浮"的一张。
+    /* 上下缝隙一致（作者的要求），卡片看起来是"居中悬浮"的一张。
        红绿灯不会压在上边缘上——它被 Rust 侧挪到了这条缝隙下面，
        见 src-tauri/src/traffic_lights.rs。 */
     margin: var(--cathaya-card-gap) 0 var(--cathaya-card-gap) var(--cathaya-card-gap);
@@ -701,7 +701,7 @@
   }
 
   /* 设置按钮：圆形外框。裸图标在卡片角上显得"飘"，给一圈描边把它钉住，
-     形状与侧栏的圆角语言呼应（2026-12-08 老大要求）。 */
+     形状与侧栏的圆角语言呼应（2026-12-08 作者要求）。 */
   .foot-btn {
     width: 30px;
     height: 30px;

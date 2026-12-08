@@ -80,7 +80,7 @@ pub fn resolve_scope(state_dir: &Path, overrides: &[PathBuf]) -> Scope {
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut loose_files = Vec::new();
     for p in read_recent_paths(state_dir) {
-        // 失效条目静默跳过。实测老大的 recent.json 45 条里有 4 条文件已被删除——
+        // 失效条目静默跳过。实测作者的 recent.json 45 条里有 4 条文件已被删除——
         // 这属于正常状态（app 也是这么处理的），不该让 CLI 报错或输出噪音。
         if !p.is_file() {
             continue;
@@ -264,7 +264,7 @@ mod tests {
         );
     }
 
-    /// 不在任何已导入文件夹里的最近文件**必须**被纳入——这是老大明确要求的，
+    /// 不在任何已导入文件夹里的最近文件**必须**被纳入——这是作者明确要求的，
     /// 也顺带补掉 PRD 附录 C 记的「⌘P 候选集缺孤立最近文件」。
     #[test]
     fn orphan_recent_file_is_included() {
@@ -279,7 +279,7 @@ mod tests {
     }
 
     /// recent.json 里的失效条目（文件已删）静默跳过，不报错也不留空壳。
-    /// 实测老大真实数据 45 条里有 4 条是这样的。
+    /// 实测作者真实数据 45 条里有 4 条是这样的。
     #[test]
     fn dead_recent_entries_are_skipped() {
         let f = Fixture::new("dead");
