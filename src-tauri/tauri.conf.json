@@ -45,8 +45,8 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "不抢戏的 Markdown 阅读编辑器",
-    "longDescription": "双击 .md 就能用，左侧管好'最近 + 文件夹'，搜索像 Spotlight 一样统一。",
+    "shortDescription": "不抢戏的本地文档阅读器",
+    "longDescription": "Markdown 原生 + PDF/HTML 兼容阅读。双击就能看，左侧管好最近和文件夹，搜索像 Spotlight 一样统一，文件始终在你自己硬盘上。",
     "fileAssociations": [
       {
         "ext": ["md", "markdown", "mdx"],
