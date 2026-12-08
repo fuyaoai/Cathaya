@@ -88,6 +88,18 @@ body {
   --cathaya-card-gap: 8px;
   --cathaya-titlebar-h: 40px;
   --cathaya-card-radius: 18px;
+  /* ===== 同心圆角（2026-12-08）=====
+     规矩只有一条：outer r = inner r + padding。
+
+       窗口        26px
+       侧栏卡片    18px   ← 26 − card-gap(8)
+       卡片内控件  10px   ← 18 − inset(8)
+       控件内子元素 8px   ← 10 − 2
+
+     用变量而不是散着写数字，是因为这套东西一旦有一处对不上，
+     整体就会显得"哪里差一点"——但说不出差在哪。 */
+  --cathaya-radius-inset: 10px;
+  --cathaya-radius-tight: 8px;
   /* 动效节奏（M2.5）：全站统一的时长与缓动。fast = hover/按压/行高亮，
      base = 浮层出入场。缓动用 easeOutQuad，收尾比默认 ease 干脆。 */
   --cathaya-motion-fast: 120ms;

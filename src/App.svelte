@@ -415,6 +415,25 @@
         {/if}
       </header>
 
+      <!--
+        ⋯ 菜单。挂在 shell 层而不是内容区里——它要贴在**窗口**右上角，
+        和左上角那组按钮对称，并且落在 26px 窗口圆角的弧线内侧。
+        （如果留在 .cathaya-content 里，absolute 会相对那个容器，
+         纵向就变成"距 tab 栏下方 8px"，不在圆角附近了。）
+      -->
+      {#if activeTab?.path}
+        <div class="content-actions">
+          <button
+            class="content-dots"
+            onclick={openContentMenu}
+            title="更多操作"
+            aria-label="更多操作"
+          >
+            <Icon name="dots" size={15} />
+          </button>
+        </div>
+      {/if}
+
       {#if settings.useTabs}
         <TabBar />
       {/if}
@@ -500,19 +519,6 @@
         onClose={() => (docSearchVisible = false)}
       />
 
-      <!-- 内容区右上角 ⋯ 菜单：文档级功能都收在这里 -->
-      {#if activeTab?.path}
-        <div class="content-actions">
-          <button
-            class="content-dots"
-            onclick={openContentMenu}
-            title="更多操作"
-            aria-label="更多操作"
-          >
-            <Icon name="dots" size={15} />
-          </button>
-        </div>
-      {/if}
 
       <!--
         主内容右下角状态信息。
@@ -796,39 +802,47 @@
   }
 
   /* 内容区右上角 ⋯ 菜单按钮：无边框，hover 才显形 */
+  /* 内容区右上角的 ⋯。
+     位置：距窗口上/右各 8px —— 和侧栏卡片的 card-gap 同一个数，
+     所以它落在 26px 窗口圆角的弧线内侧，而不是顶在角上。
+     （同心圆角：元素到边缘的距离相等，视觉上才是"一套东西"。） */
   .content-actions {
     position: absolute;
-    top: 0.5rem;
-    right: 0.6rem;
+    top: 8px;
+    right: 8px;
+    /* 顶栏是窗口拖拽区（-webkit-app-region: drag），按钮必须显式排除，
+       否则按下去是拖窗口，点不开菜单 */
+    -webkit-app-region: no-drag;
     z-index: 20;
   }
 
+  /* 圆形外框，和左下角的设置按钮同一套语言：
+     裸图标浮在角上会显得没着落，一圈描边把它钉住。 */
   .content-dots {
-    width: 28px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     background: none;
-    border: none;
-    border-radius: 6px;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 50%;
     color: var(--cathaya-muted);
     cursor: pointer;
-    opacity: 0.75;
     transition:
-      opacity var(--cathaya-motion-fast) ease,
       background-color var(--cathaya-motion-fast) ease,
-      color var(--cathaya-motion-fast) ease;
+      color var(--cathaya-motion-fast) ease,
+      border-color var(--cathaya-motion-fast) ease;
   }
 
   .content-dots:hover {
-    opacity: 1;
     color: var(--cathaya-fg);
     background: var(--cathaya-hover);
+    border-color: var(--cathaya-muted);
   }
 
   .content-dots:active {
-    transform: scale(0.92);
+    background: var(--cathaya-selection);
   }
 
   .content-status {
