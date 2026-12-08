@@ -102,6 +102,13 @@ type UiState = {
   foldersCollapsed?: boolean;
   splitRatio?: number;
   width?: number;
+  /**
+   * 文件夹树的展开路径。
+   *
+   * 以前没存这个：每次启动树全是收起的，用户每天开工都要重新点开一遍文件夹。
+   * 这是「每天都要承担的重复操作成本」，不是审美问题。
+   */
+  expanded?: string[];
 };
 
 async function loadPersistedState(): Promise<void> {
@@ -125,6 +132,16 @@ async function loadPersistedState(): Promise<void> {
       sidebar.foldersCollapsed = ui.foldersCollapsed ?? false;
       sidebar.splitRatio = clampSplit(ui.splitRatio ?? 0.4);
       sidebar.width = clampWidth(ui.width ?? 280);
+      if (ui.expanded?.length) {
+        // ⚠️ 顺序不能反：**先把目录内容读进来，再标记展开**。
+        //
+        // 原因：`sidebar.dirListings` 是普通 Map（不是 SvelteMap），`.set()` 不会
+        // 触发响应式重算。如果先设 expanded，树会按「空目录」渲染一次，
+        // 之后内容到了也不会重画——用户看到的就是「展开了但里面什么都没有」。
+        // （toggleExpanded 里也是同样的顺序：await ensureDirLoaded 之后才改 expanded。）
+        await Promise.all(ui.expanded.map((p) => ensureDirLoaded(p)));
+        sidebar.expanded = new Set(ui.expanded);
+      }
     }
   } catch (e) {
     console.warn("Failed to load ui state:", e);
@@ -157,6 +174,7 @@ async function persistUi(): Promise<void> {
         foldersCollapsed: sidebar.foldersCollapsed,
         splitRatio: sidebar.splitRatio,
         width: sidebar.width,
+        expanded: [...sidebar.expanded],
       } satisfies UiState,
     });
   } catch (e) {
@@ -313,6 +331,7 @@ export async function toggleExpanded(path: string): Promise<void> {
     next.add(path);
     sidebar.expanded = next;
   }
+  schedulePersistUi();
 }
 
 /** 折叠某个路径下的所有子项（右键「折叠全部子项」） */
@@ -323,7 +342,21 @@ export function collapseSubtree(path: string): void {
     if (p !== path && !p.startsWith(prefix)) next.add(p);
   }
   sidebar.expanded = next;
+  schedulePersistUi();
 }
+
+/**
+ * 展开/折叠会连续发生（点开一层再点开下一层），防抖一下免得连续写盘。
+ * 拖动分隔线/宽度的做法不同（松手才写），理由见 setSplitRatio 的注释。
+ */
+function schedulePersistUi(): void {
+  if (uiPersistTimer) clearTimeout(uiPersistTimer);
+  uiPersistTimer = setTimeout(() => {
+    uiPersistTimer = null;
+    void persistUi();
+  }, 400);
+}
+let uiPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ===== 折叠 / 分隔线 =====
 

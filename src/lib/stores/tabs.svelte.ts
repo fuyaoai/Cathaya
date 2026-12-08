@@ -4,14 +4,15 @@
 // - 标签数组按打开顺序排（不重排，仅切换激活）
 // - 每个标签独立持有 path + dirty + view 状态
 // - 当前激活标签 = activeTabId
-// - 不持久化标签列表（关窗口关掉重开=重新打开）——P3 简单实现
-//   （P3.1 可以加 session 恢复）
+// - 标签列表会持久化（session 恢复）：关掉重开还原上次打开的文件。
+//   只存 path，不存内容；有未落盘改动的标签在关闭前会被 flush，所以恢复出来的都是已保存的。
 //
 // 单文件模式（settings.useTabs === false）：
 //   不新增标签，永远复用同一个，点开新文件就地换掉。
 //   语义是老大定的：**先自动保存，然后直接换，不弹确认**——因为已经有 1.5s
 //   自动保存了，"未保存"这个状态本来就很短命，再弹窗只是打断。
 
+import { invoke } from "@tauri-apps/api/core";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { settings } from "./settings.svelte";
 import { flushRecentOrder } from "./sidebar.svelte";
@@ -373,4 +374,85 @@ export function getActivePath(): string | null {
  */
 export function hasAnyDirty(): boolean {
   return tabs.list.some((t) => t.dirty);
+}
+
+
+// ===== 会话恢复（标签持久化）=====
+//
+// 修的问题是：以前完全不存标签，每次启动都回到欢迎页、文件夹树也是收起的，
+// 每天开工要先做一遍同样的操作。这不是审美问题，是每天重复的操作成本。
+//
+// 存什么：只存 id + path。**不存内容**——标签只是"打开过哪些文件"的书签，
+// 内容永远以磁盘为准。这样也不会出现"恢复出一个和磁盘不一致的幽灵标签"。
+
+type PersistedTabs = {
+  tabs: { id: string; path: string }[];
+  activeId: string | null;
+};
+
+const TABS_PERSIST_DEBOUNCE = 400;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function schedulePersistTabs(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    void persistTabsNow();
+  }, TABS_PERSIST_DEBOUNCE);
+}
+
+async function persistTabsNow(): Promise<void> {
+  try {
+    // 空白标签（path === null）不存：恢复一个"未命名"对用户没有价值，还占位置
+    const toSave = tabs.list
+      .filter((t) => t.path)
+      .map((t) => ({ id: t.id, path: t.path as string }));
+    await invoke("save_state", {
+      key: "tabs",
+      value: { tabs: toSave, activeId: tabs.activeId } satisfies PersistedTabs,
+    });
+  } catch (e) {
+    console.warn("Failed to save tabs:", e);
+  }
+}
+
+/**
+ * 启动时调用：恢复上次的标签；没有可恢复的就建一个空白标签。
+ *
+ * 返回的 Promise 不用 await——它在后台跑，跑完会把 tabs 写回，
+ * 而 initFileSync 建的 $effect 会自动跟着 activeId 变化加载文件。
+ */
+export async function initTabs(): Promise<void> {
+  let restored = false;
+  try {
+    const saved = await invoke<PersistedTabs | null>("load_state", { key: "tabs" });
+    if (saved?.tabs?.length) {
+      tabs.list = saved.tabs.map((t) => ({
+        id: t.id,
+        path: t.path,
+        title: t.path.split("/").pop() || t.path,
+        dirty: false,
+      }));
+      tabs.activeId = tabs.list.some((t) => t.id === saved.activeId)
+        ? saved.activeId
+        : tabs.list[0].id;
+      restored = true;
+    }
+  } catch (e) {
+    console.warn("Failed to restore tabs:", e);
+  }
+
+  // 恢复失败 / 本来就没有 → 保证至少有一个标签
+  if (!restored && tabs.list.length === 0) newTab();
+
+  // 任何结构变化都落盘。只追踪 id/path——故意不追踪 dirty，
+  // 否则每敲一个字都会写一次 settings 文件。
+  $effect.root(() => {
+    $effect(() => {
+      void tabs.activeId;
+      void tabs.list.length;
+      void tabs.list.map((t) => t.id + "\u0000" + (t.path ?? "")).join("\u0001");
+      schedulePersistTabs();
+    });
+  });
 }

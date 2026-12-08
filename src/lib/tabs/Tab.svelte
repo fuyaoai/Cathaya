@@ -94,7 +94,7 @@
     border: none;
     border-radius: 7px;
     color: var(--cathaya-muted);
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     cursor: pointer;
     max-width: 220px;
     min-width: 80px;

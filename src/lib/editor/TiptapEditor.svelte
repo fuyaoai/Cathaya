@@ -24,7 +24,7 @@
     registerSerializeFlusher,
     LARGE_DOC_THRESHOLD,
   } from "../stores/cathaya.svelte";
-  import { settings } from "../stores/settings.svelte";
+  import { settings, FONT_SCALE_BODY } from "../stores/settings.svelte";
   import { baseName } from "../stores/sidebar.svelte";
   import { resolveDocTitle, stripExtension, composeRenamePath } from "./docTitle";
   import { doRename } from "../sidebar/fileops";
@@ -80,9 +80,12 @@
 
   // 编辑器的字体/字号/行宽设置（设置面板「编辑器」组）通过 CSS 变量下发，
   // 样式规则里 var() 取用；改设置只换变量值，不重建编辑器。
+  //
+  // 字号来自全局档位（小 14 / 中 16 / 大 18），不再是一个自由数值——
+  // 老大 2026-12-08 定：要的是「整体看东西舒不舒服」，不是逐 px 调参。
   let editorStyle = $derived(
     `--editor-font: ${settings.editorFont === "serif" ? SERIF_STACK : "inherit"}; ` +
-      `--editor-size: ${settings.editorFontSize}px; ` +
+      `--editor-size: ${FONT_SCALE_BODY[settings.fontScale]}px; ` +
       `--editor-width: ${settings.editorLineWidth}px;`,
   );
 
@@ -319,7 +322,7 @@
 
   :global(.cathaya-editor .ProseMirror) {
     min-height: 100%;
-    max-width: var(--editor-width, 800px);
+    max-width: var(--editor-width, 600px);
     margin: 0 auto;
   }
 
@@ -331,7 +334,7 @@
   /* 文档内默认标题行：与 ProseMirror h1 同排版（2em/700/-0.02em），
    * 和正文同一栏宽居中；点击把光标送到正文开头。 */
   .doc-title-slot {
-    max-width: var(--editor-width, 800px);
+    max-width: var(--editor-width, 600px);
     margin: 0 auto;
   }
 
@@ -381,7 +384,7 @@
 
   .doc-title-error {
     margin-top: 0.3rem;
-    font-size: 0.72rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-danger);
   }
 

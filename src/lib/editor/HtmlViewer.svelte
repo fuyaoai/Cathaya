@@ -73,6 +73,6 @@
     padding: 3rem 1rem;
     text-align: center;
     color: var(--cathaya-muted);
-    font-size: 0.9rem;
+    font-size: var(--cathaya-fs-15);
   }
 </style>

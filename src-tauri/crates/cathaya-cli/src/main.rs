@@ -48,6 +48,16 @@ const EXIT_OK: u8 = 0;
 const EXIT_RUNTIME: u8 = 1;
 const EXIT_NOT_FOUND: u8 = 3;
 
+// ===== 错误码 =====
+//
+// 给 AI 用的稳定标识。AI 不该靠匹配中文文案来决定下一步（文案随时会改），
+// 但退出码又太粗（1 涵盖了所有运行错误）。所以每条错误都带一个码，
+// 形如 `cathaya: E_NOSCOPE: 人话说明`——码是契约，后半句是给人看的。
+const E_NOSCOPE: &str = "E_NOSCOPE"; // 没有可搜索范围
+const E_NOTFOUND: &str = "E_NOTFOUND"; // 找不到目标
+const E_PRIVATE: &str = "E_PRIVATE"; // 被 private 闸门挡住
+const E_IO: &str = "E_IO"; // 读文件失败
+
 #[derive(Parser)]
 #[command(
     name = "cathaya",
@@ -61,6 +71,11 @@ const EXIT_NOT_FOUND: u8 = 3;
         这个工具从不写任何文件。"
 )]
 struct Cli {
+    /// 只在这些目录里找，完全取代 Cathaya 里已导入的文件夹（可重复）
+    ///
+    /// 全局参数：每条命令都能用，包括 show / path / open。
+    #[arg(long, global = true, value_name = "PATH")]
+    dir: Vec<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -71,12 +86,12 @@ enum Command {
     Search {
         /// 要搜的词（大小写不敏感的子串匹配）
         query: String,
-        /// 返回多少条。不影响扫描范围——total 永远是真实命中总数
+        /// 这一页返回多少条。不影响扫描范围——total 永远是真实命中总数
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
-        /// 只搜这些目录，完全取代已导入文件夹（可重复）
-        #[arg(long, value_name = "PATH")]
-        dir: Vec<PathBuf>,
+        /// 跳过前 N 条再取。配合返回的 nextOffset 一页页翻，不重不漏
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
         /// 输出 JSON（给程序/AI 用；不加则输出给人看的紧凑文本）
         #[arg(long)]
         json: bool,
@@ -85,22 +100,27 @@ enum Command {
     Show {
         /// 路径、文件名（扩展名可省）、或 H1 标题
         note: String,
+        /// 输出 JSON（含 path / name / title / content）
         #[arg(long)]
         json: bool,
     },
     /// 只打印一篇笔记的绝对路径（方便管道给别的工具）
     Path {
+        /// 路径、文件名（扩展名可省）、或 H1 标题
         note: String,
+        /// 输出 JSON（含 path / exists）
         #[arg(long)]
         json: bool,
     },
-    /// 列出范围内所有可搜的笔记
+    /// 列出范围内可搜的笔记
     List {
-        /// 最多列多少条（默认全部）
-        #[arg(short, long)]
-        limit: Option<usize>,
-        #[arg(long, value_name = "PATH")]
-        dir: Vec<PathBuf>,
+        /// 这一页列多少条。默认 10；显式传大值（如 --limit 5000）可以拿全
+        #[arg(short, long, default_value_t = 10)]
+        limit: usize,
+        /// 跳过前 N 条再取，配合 nextOffset 翻页
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        /// 输出 JSON（含 path / name / title / source）
         #[arg(long)]
         json: bool,
     },
@@ -110,6 +130,7 @@ enum Command {
         /// 只打印会打开哪个文件，不真的启动 app
         #[arg(long)]
         print: bool,
+        /// 输出 JSON（含 path / launched）
         #[arg(long)]
         json: bool,
     },
@@ -117,17 +138,22 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let dir = cli.dir;
     let code = match cli.command {
         Command::Search {
             query,
             limit,
-            dir,
+            offset,
             json,
-        } => cmd_search(&query, limit, &dir, json),
-        Command::Show { note, json } => cmd_show(&note, json),
-        Command::Path { note, json } => cmd_path(&note, json),
-        Command::List { limit, dir, json } => cmd_list(limit, &dir, json),
-        Command::Open { note, print, json } => cmd_open(&note, print, json),
+        } => cmd_search(&query, limit, offset, &dir, json),
+        Command::Show { note, json } => cmd_show(&note, &dir, json),
+        Command::Path { note, json } => cmd_path(&note, &dir, json),
+        Command::List {
+            limit,
+            offset,
+            json,
+        } => cmd_list(limit, offset, &dir, json),
+        Command::Open { note, print, json } => cmd_open(&note, print, &dir, json),
     };
     ExitCode::from(code)
 }
@@ -138,11 +164,15 @@ fn main() -> ExitCode {
 /// 两者对 AI 来说意义完全不同：前者是「你的配置有问题」，后者是「确实没有」。
 /// 混在一起会让 AI 得出「用户笔记里没写过这个」的错误结论。
 fn load_scope(overrides: &[PathBuf]) -> Result<(Scope, Vec<PathBuf>), String> {
-    let state = default_state_dir().ok_or_else(|| "拿不到 HOME，无法定位 Cathaya 的状态目录".to_string())?;
+    let state = default_state_dir().ok_or_else(|| {
+        format!(
+            "cathaya: {E_IO}: 拿不到 HOME，无法定位 Cathaya 的状态目录"
+        )
+    })?;
     let scope = resolve_scope(&state, overrides);
     if scope.is_empty() {
         return Err(format!(
-            "没有可搜索的范围。\n\
+            "cathaya: {E_NOSCOPE}: 没有可搜索的范围。\n\
              要么先在 Cathaya 里导入文件夹（侧边栏 ⋯ → 添加文件夹），\n\
              要么用 --dir <路径> 显式指定。\n\
              （已查看状态目录：{}）",
@@ -157,32 +187,47 @@ fn load_scope(overrides: &[PathBuf]) -> Result<(Scope, Vec<PathBuf>), String> {
 
 // ===== search =====
 
-fn cmd_search(query: &str, limit: usize, dirs: &[PathBuf], as_json: bool) -> u8 {
+fn cmd_search(
+    query: &str,
+    limit: usize,
+    offset: usize,
+    dirs: &[PathBuf],
+    as_json: bool,
+) -> u8 {
     let (scope, recent) = match load_scope(dirs) {
         Ok(v) => v,
         Err(e) => return fail(&e),
     };
-    let out = search_ranked(&scope, query, limit, &recent);
-    let truncated = out.total > out.files.len();
+    // 一次多取 offset + limit 条，再在内存里切出这一页。
+    // 搜索本来就是全量扫描后排序，多取几十条不会更贵；真正贵的是 IO。
+    let fetch = offset.saturating_add(limit);
+    let out = search_ranked(&scope, query, fetch, &recent);
+    let page: Vec<&FileHit> = out.files.iter().skip(offset).take(limit).collect();
+    let next_offset = next_offset_of(offset, page.len(), out.total);
+    let truncated = next_offset.is_some();
 
     if as_json {
         // ⚠️ 字段名是锁死的契约（PRD §13.5）。只准加字段。
         let payload = json!({
             "query": query,
             "total": out.total,
-            "returned": out.files.len(),
+            "offset": offset,
+            "returned": page.len(),
             "truncated": truncated,
+            // 下一页该用哪个 --offset。null = 已经到底了。
+            // 判据是 offset + 本页条数 < total，只对第一页成立的旧写法已经改掉了。
+            "nextOffset": next_offset,
             "scanned": out.scanned,
             "capped": out.capped,
             // 当前版本每次全量扫描、不建索引，所以永远不会「过期」。
             // 这个字段是给将来上索引留的位，现在恒为 false（见 PRD §13.5）。
             "stale": false,
-            "results": out.files.iter().map(hit_json).collect::<Vec<_>>(),
+            "results": page.iter().map(|f| hit_json(f)).collect::<Vec<_>>(),
         });
         print_json(&payload);
     } else {
         // 给人看的紧凑格式，仿 grep：路径:行号: 摘要
-        for f in &out.files {
+        for f in &page {
             if f.hits.is_empty() {
                 println!("{}  [{}]", f.path, f.matched_in.as_str());
             } else {
@@ -192,11 +237,13 @@ fn cmd_search(query: &str, limit: usize, dirs: &[PathBuf], as_json: bool) -> u8 
             }
         }
         // 汇总走 stderr：这样 `cathaya search x > out.txt` 里只有数据
-        if truncated {
+        if let Some(n) = next_offset {
             eprintln!(
-                "— 共 {} 个文件命中，只显示前 {} 个（--limit 可调）",
+                "— 共 {} 个文件命中，已显示第 {}–{} 条（下一页：--offset {}）",
                 out.total,
-                out.files.len()
+                offset + 1,
+                offset + page.len(),
+                n
             );
         } else {
             eprintln!("— 共 {} 个文件命中", out.total);
@@ -223,8 +270,8 @@ fn hit_json(f: &FileHit) -> serde_json::Value {
 // ===== show / path / open =====
 
 /// 三条命令共用的定位 + 报错。
-fn locate(note: &str) -> Result<PathBuf, u8> {
-    let (scope, _recent) = match load_scope(&[]) {
+fn locate(note: &str, dirs: &[PathBuf]) -> Result<PathBuf, u8> {
+    let (scope, _recent) = match load_scope(dirs) {
         Ok(v) => v,
         Err(e) => return Err(fail(&e)),
     };
@@ -246,14 +293,18 @@ fn locate(note: &str) -> Result<PathBuf, u8> {
             Ok(path)
         }
         Resolved::NotFound => {
-            eprintln!("找不到「{}」。可以先用 cathaya search 确认它的名字。", note);
+            eprintln!(
+                "cathaya: {E_NOTFOUND}: 找不到「{}」。可以先用 cathaya search 确认它的名字。",
+                note
+            );
             Err(EXIT_NOT_FOUND)
         }
         // 刻意用和 NotFound 同一个退出码，但消息说清是被拦了——
         // 用户自己在终端里查的时候得知道文件没丢，是自己标了 private。
         Resolved::Private(_) => {
             eprintln!(
-                "「{}」被标记为 private，不对外提供内容（frontmatter 里 `private: true`）。",
+                "cathaya: {E_PRIVATE}: 「{}」被标记为 private，不对外提供内容\n\
+                 （frontmatter 里 `private: true`）。文件没有丢，是它自己不让看。",
                 note
             );
             Err(EXIT_NOT_FOUND)
@@ -261,14 +312,20 @@ fn locate(note: &str) -> Result<PathBuf, u8> {
     }
 }
 
-fn cmd_show(note: &str, as_json: bool) -> u8 {
-    let path = match locate(note) {
+fn cmd_show(note: &str, dirs: &[PathBuf], as_json: bool) -> u8 {
+    let path = match locate(note, dirs) {
         Ok(p) => p,
         Err(c) => return c,
     };
     let content = match std::fs::read_to_string(&path) {
         Ok(c) => c,
-        Err(e) => return fail(&format!("读不了 {}：{}", path.display(), e)),
+        Err(e) => {
+            return fail(&format!(
+                "cathaya: {E_IO}: 读不了 {}：{}",
+                path.display(),
+                e
+            ))
+        }
     };
     if as_json {
         print_json(&json!({
@@ -283,8 +340,8 @@ fn cmd_show(note: &str, as_json: bool) -> u8 {
     EXIT_OK
 }
 
-fn cmd_path(note: &str, as_json: bool) -> u8 {
-    let path = match locate(note) {
+fn cmd_path(note: &str, dirs: &[PathBuf], as_json: bool) -> u8 {
+    let path = match locate(note, dirs) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -299,8 +356,8 @@ fn cmd_path(note: &str, as_json: bool) -> u8 {
     EXIT_OK
 }
 
-fn cmd_open(note: &str, print_only: bool, as_json: bool) -> u8 {
-    let path = match locate(note) {
+fn cmd_open(note: &str, print_only: bool, dirs: &[PathBuf], as_json: bool) -> u8 {
+    let path = match locate(note, dirs) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -341,7 +398,7 @@ fn cmd_open(note: &str, print_only: bool, as_json: bool) -> u8 {
 
 // ===== list =====
 
-fn cmd_list(limit: Option<usize>, dirs: &[PathBuf], as_json: bool) -> u8 {
+fn cmd_list(limit: usize, offset: usize, dirs: &[PathBuf], as_json: bool) -> u8 {
     let (scope, _recent) = match load_scope(dirs) {
         Ok(v) => v,
         Err(e) => return fail(&e),
@@ -349,6 +406,9 @@ fn cmd_list(limit: Option<usize>, dirs: &[PathBuf], as_json: bool) -> u8 {
     let (all, capped) = list_candidates(&scope);
 
     // 隐私过滤：和搜索一样，被拦下的既不出现也不计入总数。
+    //
+    // 注意这里必须**先把所有候选过一遍**才能算 total 和翻页——不能拿到
+    // limit 条就提前 break，否则 total 会是错的，AI 会以为自己看全了。
     let mut rows: Vec<serde_json::Value> = Vec::new();
     let mut plain: Vec<String> = Vec::new();
     let mut total = 0usize;
@@ -359,11 +419,10 @@ fn cmd_list(limit: Option<usize>, dirs: &[PathBuf], as_json: bool) -> u8 {
         if cathaya_core::frontmatter::has_private_flag(&content) {
             continue;
         }
+        let index = total;
         total += 1;
-        if let Some(n) = limit {
-            if total > n {
-                continue;
-            }
+        if index < offset || index >= offset + limit {
+            continue;
         }
         if as_json {
             rows.push(json!({
@@ -377,12 +436,16 @@ fn cmd_list(limit: Option<usize>, dirs: &[PathBuf], as_json: bool) -> u8 {
         }
     }
 
-    let returned = limit.map(|n| total.min(n)).unwrap_or(total);
+    let returned = rows.len().max(plain.len());
+    let next_offset = next_offset_of(offset, returned, total);
     if as_json {
         print_json(&json!({
             "total": total,
+            "offset": offset,
             "returned": returned,
-            "truncated": returned < total,
+            "truncated": next_offset.is_some(),
+            // 下一页该用的 --offset；null = 到底了
+            "nextOffset": next_offset,
             "capped": capped,
             "files": rows,
         }));
@@ -390,15 +453,39 @@ fn cmd_list(limit: Option<usize>, dirs: &[PathBuf], as_json: bool) -> u8 {
         for p in &plain {
             println!("{}", p);
         }
-        eprintln!("— 共 {} 篇", total);
-        if returned < total {
-            eprintln!("  （只显示前 {} 篇，--limit 可调）", returned);
+        match next_offset {
+            Some(n) => eprintln!(
+                "— 共 {} 篇，已列第 {}–{} 条（下一页：--offset {}）",
+                total,
+                offset + 1,
+                offset + returned,
+                n
+            ),
+            None => eprintln!("— 共 {} 篇", total),
         }
     }
     EXIT_OK
 }
 
 // ===== 工具 =====
+
+/// 下一页的 offset；已经到底了就返回 None。
+///
+/// 判据：`offset + 本页条数 < total`。
+/// **不能**用「结果条数被 limit 截断」来判断——那个条件只对第一页成立：
+/// offset=10 时即使还有 80 条，被 limit 截断的页也可能"没截断"（最后一页），
+/// 而反过来第一页没截断时确实到底了。
+fn next_offset_of(offset: usize, returned: usize, total: usize) -> Option<usize> {
+    if returned == 0 {
+        return None; // 越界或空结果
+    }
+    let next = offset + returned;
+    if next < total {
+        Some(next)
+    } else {
+        None
+    }
+}
 
 fn file_name(p: &std::path::Path) -> String {
     p.file_name()

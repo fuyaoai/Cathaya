@@ -1,6 +1,6 @@
 [package]
 name = "cathaya-cli"
-version = "0.0.1"
+version = "0.1.0"
 description = "cathaya —— 让外部 AI 检索 Markdown 知识库的只读命令行工具（PRD §13.5）"
 authors = ["Cathaya Contributors"]
 edition = "2021"

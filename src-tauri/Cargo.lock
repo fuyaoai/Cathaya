@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "cathaya"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "cathaya-core",
  "notify",
@@ -362,7 +362,7 @@ dependencies = [
 
 [[package]]
 name = "cathaya-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "cathaya-core",
  "clap",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "cathaya-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",

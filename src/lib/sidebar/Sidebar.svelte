@@ -34,8 +34,7 @@
   import { currentFile } from "../stores/cathaya.svelte";
   import { openFileInTab, newTab } from "../stores/tabs.svelte";
   import {
-    previewOf,
-    ensurePreview,
+    previewOrFetch,
     formatMtime,
   } from "../stores/recentPreview.svelte";
   import { settings, setSetting, type ThemeMode } from "../stores/settings.svelte";
@@ -99,16 +98,9 @@
   // 必须和下方 .recent-card 的实际高度一致（VirtualList 是定高行模型），改一起改。
   const RECENT_CARD_HEIGHT = 86;
 
-  // 最近卡片的内容摘要预取：前 30 条后台读一次（SvelteMap 缓存；
-  // 打开/保存文件时 cathaya store 会顺手灌入最新摘要，不重复读）。
-  // 只追踪 recent 列表本身（否则 ensurePreview 里的缓存读也会被注册成依赖，
-  // 每个摘要落地都重跑一遍这个 effect）。
-  $effect(() => {
-    const paths = sidebar.recent.slice(0, 30).map((r) => r.path);
-    untrack(() => {
-      for (const p of paths) ensurePreview(p);
-    });
-  });
+  // 最近卡片的摘要**按需**读取：渲染到哪一条才读哪一条（见 previewOrFetch）。
+  // 以前是启动时无条件预取前 30 条 —— 30 次整文件 IPC 只为 110 字的摘要，
+  // 冷启动白等；而且列表往下滚的那部分用户可能根本不看。
 
   // 都展开才需要分隔线
   let bothExpanded = $derived(!sidebar.recentCollapsed && !sidebar.foldersCollapsed);
@@ -453,7 +445,7 @@
                 {#snippet children(r)}
                   {@const selected = isSelected("recent", r.path)}
                   {@const isCurrent = currentFile.path === r.path}
-                  {@const preview = previewOf(r.path)}
+                  {@const preview = previewOrFetch(r.path)}
                   {#if renamingPath === r.path}
                     <div
                       class="row renaming"
@@ -704,30 +696,36 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.4rem 0.55rem 0.5rem;
+    /* 左右 0.5rem：与卡片 18px 圆角构成同心关系（内圆角 = 18 − 8 = 10） */
+    padding: 0.35rem 0.5rem 0.5rem;
   }
 
+  /* 设置按钮：圆形外框。裸图标在卡片角上显得"飘"，给一圈描边把它钉住，
+     形状与侧栏的圆角语言呼应（2026-12-08 老大要求）。 */
   .foot-btn {
-    width: 28px;
-    height: 24px;
+    width: 30px;
+    height: 30px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     background: none;
-    border: none;
-    border-radius: 6px;
+    border: 1px solid var(--cathaya-border);
+    border-radius: 50%;
     color: var(--cathaya-muted);
     cursor: pointer;
     transition:
       background-color var(--cathaya-motion-fast) ease,
-      color var(--cathaya-motion-fast) ease;
+      color var(--cathaya-motion-fast) ease,
+      border-color var(--cathaya-motion-fast) ease;
   }
   .foot-btn:hover {
     background: var(--cathaya-hover);
     color: var(--cathaya-fg);
+    border-color: var(--cathaya-muted);
   }
+  /* 按压靠底色加深一档，不用 scale——缩放会让 30px 的圆抖一下 */
   .foot-btn:active {
-    transform: scale(0.92);
+    background: var(--cathaya-selection);
   }
 
   /* 连体三格：外层给底色和圆角，里面三个 cell 无边框紧挨着，
@@ -735,7 +733,8 @@
   .theme-seg {
     display: flex;
     background: var(--cathaya-hover);
-    border-radius: 7px;
+    /* 同心圆角：卡片 18px − foot 内距 8px = 10px，再减内部 padding 2px = 8px */
+    border-radius: 8px;
     padding: 2px;
     gap: 2px;
   }
@@ -761,7 +760,7 @@
   }
 
   .seg-cell:active {
-    transform: scale(0.94);
+    background: var(--cathaya-border);
   }
 
   .seg-cell.active {
@@ -790,13 +789,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.25rem 0.5rem 0.25rem 0.35rem;
+    /* 左内边距 = 0.5rem，和 FolderTree 的 .root-header / .entry 同一个基准，
+       这样「文件夹」这个分组标题的箭头能和下面第一层文件夹的图标对齐 */
+    padding: 0.25rem 0.5rem 0.25rem 0.5rem;
   }
 
   .twist {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
+    gap: 0.35rem;
     flex: 1;
     min-width: 0;
     background: none;
@@ -814,11 +815,15 @@
     color: var(--cathaya-fg);
   }
 
+  /* 与 FolderTree 的 .icon 同宽同右距，分组标题的箭头才能和树里的文件夹图标对齐 */
   .chev {
-    display: inline-block;
-    font-size: 0.6rem;
-    transition: transform 0.12s ease;
-    width: 0.8em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1rem;
+    flex-shrink: 0;
+    color: var(--cathaya-muted);
+    transition: transform var(--cathaya-motion-fast) ease;
   }
 
   .chev.closed {
@@ -826,14 +831,14 @@
   }
 
   .pane-title {
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
 
   .count {
-    font-size: 0.65rem;
+    font-size: var(--cathaya-fs-11);
     padding: 0 0.3rem;
     border-radius: 8px;
     background: var(--cathaya-border);
@@ -846,7 +851,7 @@
     border: 1px solid var(--cathaya-border);
     border-radius: 4px;
     padding: 0.1rem 0.4rem;
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     cursor: pointer;
     font-family: inherit;
@@ -925,7 +930,7 @@
 
   .empty {
     padding: 0.4rem 1rem;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     font-style: italic;
   }
@@ -942,7 +947,7 @@
     margin-top: auto;
     padding: 1rem 0.8rem;
     text-align: center;
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
   }
 
@@ -959,7 +964,7 @@
     border-radius: 4px;
     padding: 0.25rem 0.5rem;
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-fg);
     cursor: pointer;
   }
@@ -1018,22 +1023,16 @@
     background: var(--cathaya-hover);
   }
 
-  .recent-card.selected,
-  .recent-card.selected:hover {
-    color: white;
-  }
-
-  .recent-card.selected .card-inner {
-    background: var(--cathaya-accent-fill);
-  }
-
+  /* 选中只有一档：浅强调底，文字颜色不变。
+     「当前打开的文件」不再单独画竖线——那是第二套语义，用户得学两次。 */
+  .recent-card.selected .card-inner,
   .recent-card.current-file .card-inner {
-    border-left: 3px solid var(--cathaya-accent);
-    padding-left: calc(0.6rem - 3px);
+    background: var(--cathaya-selection);
   }
 
-  .recent-card.selected.current-file .card-inner {
-    border-left-color: rgba(255, 255, 255, 0.6);
+  .recent-card.selected:hover .card-inner,
+  .recent-card.current-file:hover .card-inner {
+    background: var(--cathaya-selection-strong);
   }
 
   .recent-card .checkbox {
@@ -1041,7 +1040,7 @@
   }
 
   .card-title {
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     font-weight: 600;
     line-height: 1.35;
     overflow: hidden;
@@ -1050,7 +1049,7 @@
   }
 
   .card-snippet {
-    font-size: 0.74rem;
+    font-size: var(--cathaya-fs-12);
     line-height: 1.45;
     color: var(--cathaya-muted);
     overflow-wrap: break-word;
@@ -1062,7 +1061,7 @@
   }
 
   .card-time {
-    font-size: 0.68rem;
+    font-size: var(--cathaya-fs-11);
     line-height: 1.3;
     color: var(--cathaya-muted);
     font-variant-numeric: tabular-nums;

@@ -23,6 +23,19 @@
         }
         document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
       })();
+
+      // 字号档位同理：同样异步读，先拿 localStorage 镜像定住，
+      // 否则会先按中号画一帧再跳成用户选的那一档。
+      (function () {
+        try {
+          var f = localStorage.getItem("cathaya.fontScale");
+          if (f === "small" || f === "medium" || f === "large") {
+            document.documentElement.setAttribute("data-font", f);
+          }
+        } catch (e) {
+          /* 拿不到就用 CSS 里的中号默认值 */
+        }
+      })();
     </script>
   </head>
   <body>

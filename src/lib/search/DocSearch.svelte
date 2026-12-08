@@ -11,6 +11,7 @@
   高亮和跳转的实现在 searchHighlight.ts（ProseMirror Decoration）。
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { fly, fade } from "svelte/transition";
   import { activeEditor } from "../editor/activeEditor.svelte";
   import {
@@ -50,13 +51,20 @@
 
   // 打开时（以及搜索条已开着又按了一次 ⌘F 时，靠 focusToken 自增触发）
   // 聚焦并全选已有关键词：再按一次 ⌘F 能直接改词，不用先手动删掉。
+  //
+  // ⚠️ query 必须用 untrack 读。否则它成了这个 effect 的依赖，每次输入都会重跑，
+  // 而重跑就会再执行一次 focus()+select()——用户连打 abc，每打一个字符就被全选，
+  // 敲下一个键就把前面整个替换掉，等于搜索框只能打进一个字符。
+  // （2026-12-08 用挂载测试实测坐实：连打 abc 后选中长度 3，再敲 d 变成 "d"。
+  //   顺带这处也是「每键全文档扫两遍」的来源之一。）
   $effect(() => {
     void focusToken;
     if (!visible) return;
     inputEl?.focus();
     inputEl?.select();
-    // 关掉再打开时把上次的关键词重新点亮
-    if (query) run(query);
+    // 关掉再打开时把上次的关键词重新点亮（只读一次，不建立依赖）
+    const q = untrack(() => query);
+    if (q) run(q);
   });
 
   function run(q: string) {
@@ -173,7 +181,7 @@
     border: none;
     outline: none;
     font: inherit;
-    font-size: 0.83rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-fg);
   }
 
@@ -185,7 +193,7 @@
     flex-shrink: 0;
     min-width: 3.2rem;
     text-align: right;
-    font-size: 0.72rem;
+    font-size: var(--cathaya-fs-12);
     font-variant-numeric: tabular-nums;
     color: var(--cathaya-muted);
   }

@@ -315,7 +315,7 @@ function friendlySaveError(err: unknown): string {
   return `保存失败: ${s}`;
 }
 
-export async function saveFile(): Promise<void> {
+export async function saveFile(opts: { force?: boolean } = {}): Promise<void> {
   if (!currentFile.path) return;
   if (!currentFile.dirtyState && currentFile.dirty === null) return;
 
@@ -331,6 +331,25 @@ export async function saveFile(): Promise<void> {
       saveStatus.message = "";
       return;
     }
+
+    // ── compare-and-swap ──
+    // 写之前先确认磁盘还是我们上次落盘的样子。
+    //
+    // 为什么必须有这一步：FSEvents 有上百毫秒的延迟且会合并，所以我们可能
+    // 在「agent 改了文件」和「事件通知到达」之间就触发了自动保存（默认只有 1.5s，
+    // 打字时经常连发）。旧逻辑只在事件到达时提示冲突，拦不住这个窗口——
+    // 用户会看到提示条挂着，而磁盘上的 agent 改动已经被静默覆盖了。
+    //
+    // force = true 时跳过（用户明确选了「保留我的改动」）。
+    if (!opts.force && (await diskDiverged(currentFile.path, currentFile.content))) {
+      saveStatus.state = "idle";
+      saveStatus.message = "";
+      externalChangeNotice.visible = true;
+      externalChangeNotice.path = currentFile.path;
+      externalChangeNotice.kind = "write";
+      return;
+    }
+
     await invoke("write_file", {
       path: currentFile.path,
       content: latest,
@@ -339,6 +358,9 @@ export async function saveFile(): Promise<void> {
     currentFile.dirty = null;
     currentFile.dirtyState = false;
     setTabDirty(currentFile.path, false);
+    // 落盘成功 = 写之前那个 CAS 检查已确认没冲突，任何残留的提示条都是过时的
+    externalChangeNotice.visible = false;
+    externalChangeNotice.kind = "";
     // 最近卡片的摘要和修改时间跟着更新（内容在手上，不用重新读盘）
     setPreviewFromContent(currentFile.path, latest, Date.now());
     // 最近列表排序只记时间，不立刻重排（flush 在下次切换文件/启动时应用）
@@ -355,6 +377,23 @@ export async function saveFile(): Promise<void> {
   } catch (err) {
     saveStatus.state = "error";
     saveStatus.message = friendlySaveError(err);
+  }
+}
+
+/**
+ * 磁盘内容是否已经不等于「我们上次落盘的内容」。
+ *
+ * 读失败时返回 false（当作没分叉）——文件被删、权限不足这类问题应该由
+ * write_file 自己报错，不该在写入之前就静默拦住让用户一筹莫展。
+ */
+async function diskDiverged(path: string, base: string): Promise<boolean> {
+  try {
+    const result = await invoke<{ path: string; content: string }>("read_file", { path });
+    // 读的过程中用户可能已经切走了文件，此时的判断没有意义
+    if (path !== currentFile.path) return false;
+    return result.content !== base;
+  } catch {
+    return false;
   }
 }
 
@@ -404,8 +443,10 @@ export async function reloadFromDisk(): Promise<void> {
 
 export function keepLocalAndOverwriteDisk(): void {
   externalChangeNotice.visible = false;
+  externalChangeNotice.kind = "";
   if (currentFile.dirtyState) {
-    triggerAutoSave(0);
+    // force：用户已经明确选了「保留我的」，不要再走一次 CAS 把自己拦住
+    saveFile({ force: true });
   }
 }
 

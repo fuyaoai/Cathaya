@@ -177,7 +177,7 @@
   onClose={onClose}
   onkeydown={handleKeydown}
   ariaLabel="命令面板"
-  width={480}
+  width={600}
   maxHeight="86vh"
 >
       <div class="search-bar">
@@ -233,12 +233,12 @@
     border: none;
     outline: none;
     color: var(--cathaya-fg);
-    font-size: 1rem;
+    font-size: var(--cathaya-fs-16);
     font: inherit;
   }
 
   .search-bar .hint {
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     padding: 0.1rem 0.4rem;
     background: var(--cathaya-border);
@@ -255,7 +255,7 @@
     padding: 1.5rem 1rem;
     text-align: center;
     color: var(--cathaya-muted);
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
   }
 
   .cmd-result {
@@ -280,7 +280,7 @@
 
   .cmd-shortcut {
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.75rem;
+    font-size: var(--cathaya-fs-12);
     padding: 0.1rem 0.4rem;
     background: var(--cathaya-border);
     border-radius: 3px;

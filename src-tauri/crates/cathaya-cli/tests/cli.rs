@@ -432,3 +432,241 @@ fn ambiguity_warning_goes_to_stderr_only() {
     let e = stderr(&o);
     assert!(e.contains("匹配到 2 篇"), "歧义要在 stderr 提示，实际: {e}");
 }
+
+// ===== 翻页（2026-12-08 新增）=====
+//
+// 起因：真实库里 966 篇笔记，`list --json` 一次吐 210KB（约 5–7 万 token），
+// 远超 agent 单次工具响应的上限；`search` 虽然有 truncated 字段但**没法翻页**，
+// 只能一次要全部（更炸）或者重复烧前 10 条（永远看不到后面的）。
+//
+// 契约：调用方拿 nextOffset 一页页翻，两次调用拼起来必须等于一次拿全，
+// 不重不漏；到底了 nextOffset 是 null。
+
+#[test]
+fn search_paging_is_lossless_across_pages() {
+    let f = Fx::new("page-search");
+    // 造 12 篇都命中「定价」的笔记
+    for i in 0..12 {
+        f.write(
+            &format!("笔记{i:02}.md", i = i),
+            &format!("# 笔记{i:02}\n定价相关的内容。\n", i = i),
+        );
+    }
+    let d = dir_arg(&f.notes());
+
+    // 一次拿全（基准）
+    let all = json_of(&f.run(&["search", "定价", "--json", "--limit", "100", "--dir", &d]));
+    let total = all["total"].as_u64().unwrap();
+    assert_eq!(total, 12, "夹具应命中 12 篇");
+    let baseline: Vec<String> = all["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(baseline.len(), 12);
+
+    // 一页 5 条，翻到底
+    let mut collected: Vec<String> = Vec::new();
+    let mut offset = 0u64;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        assert!(guard < 20, "翻页没有终止——nextOffset 逻辑坏了");
+        let v = json_of(&f.run(&[
+            "search",
+            "定价",
+            "--json",
+            "--limit",
+            "5",
+            "--offset",
+            &offset.to_string(),
+            "--dir",
+            &d,
+        ]));
+        assert_eq!(v["offset"].as_u64().unwrap(), offset, "offset 要原样回显");
+        let page: Vec<String> = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["path"].as_str().unwrap().to_string())
+            .collect();
+        collected.extend(page);
+        match v["nextOffset"].as_u64() {
+            Some(n) => {
+                assert!(n > offset, "nextOffset 必须往前走");
+                offset = n;
+            }
+            None => break,
+        }
+    }
+
+    assert_eq!(collected, baseline, "分页拼起来必须和不分页完全一致（顺序、内容都对）");
+}
+
+#[test]
+fn search_offset_out_of_range_returns_empty_and_null_next() {
+    let f = Fx::new("page-oob");
+    f.write("a.md", "# A\n定价\n");
+    f.write("b.md", "# B\n定价\n");
+    let d = dir_arg(&f.notes());
+
+    let v = json_of(&f.run(&[
+        "search", "定价", "--json", "--limit", "5", "--offset", "999", "--dir", &d,
+    ]));
+    assert_eq!(v["total"].as_u64().unwrap(), 2);
+    assert_eq!(v["returned"].as_u64().unwrap(), 0);
+    assert!(
+        v["nextOffset"].is_null(),
+        "越界时 nextOffset 必须是 null，否则调用方会无限翻页"
+    );
+    assert_eq!(v["truncated"], false);
+}
+
+#[test]
+fn list_paging_is_lossless_and_defaults_to_a_small_page() {
+    let f = Fx::new("page-list");
+    for i in 0..15 {
+        f.write(&format!("n{i:02}.md", i = i), &format!("# N{i:02}\n正文。\n", i = i));
+    }
+    let d = dir_arg(&f.notes());
+
+    // 默认 limit（10）——不能一上来就把整个库吐出来
+    let v = json_of(&f.run(&["list", "--json", "--dir", &d]));
+    assert_eq!(v["total"].as_u64().unwrap(), 15);
+    assert_eq!(
+        v["returned"].as_u64().unwrap(),
+        10,
+        "list 必须默认分页；一次吐整个库会把 agent 的上下文烧光"
+    );
+    assert_eq!(v["nextOffset"].as_u64(), Some(10));
+
+    // 显式要大能拿全
+    let v_all = json_of(&f.run(&["list", "--json", "--limit", "5000", "--dir", &d]));
+    assert_eq!(v_all["returned"].as_u64().unwrap(), 15);
+    assert!(v_all["nextOffset"].is_null());
+
+    // 翻页拼接
+    let mut collected: Vec<String> = Vec::new();
+    let mut offset = 0u64;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        assert!(guard < 20, "翻页没有终止");
+        let p = json_of(&f.run(&[
+            "list",
+            "--json",
+            "--limit",
+            "4",
+            "--offset",
+            &offset.to_string(),
+            "--dir",
+            &d,
+        ]));
+        for f_ in p["files"].as_array().unwrap() {
+            collected.push(f_["path"].as_str().unwrap().to_string());
+        }
+        match p["nextOffset"].as_u64() {
+            Some(n) => offset = n,
+            None => break,
+        }
+    }
+    let all: Vec<String> = v_all["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(collected, all, "list 分页拼起来必须和一次拿全一致");
+}
+
+// ===== 错误机器码（2026-12-08 新增）=====
+//
+// AI 不该靠匹配中文文案来决定下一步（文案随时会改）。错误一律形如
+// `cathaya: E_XXX: 人话`，前半段是契约，后半句给人看。
+
+#[test]
+fn errors_carry_stable_machine_codes() {
+    let f = Fx::new("errcodes");
+    f.write("公开.md", "# 公开\n内容\n");
+    f.write("秘密.md", "---\nprivate: true\n---\n\n# 秘密\n不能给外面看\n");
+    f.import_notes_dir();
+
+    // 找不到
+    let o = f.run(&["show", "根本不存在的笔记"]);
+    assert_eq!(code(&o), 3);
+    assert!(
+        stderr(&o).contains("E_NOTFOUND"),
+        "找不到时要带 E_NOTFOUND，实际：{}",
+        stderr(&o)
+    );
+
+    // 隐私闸门
+    let o = f.run(&["show", "秘密"]);
+    assert_eq!(code(&o), 3);
+    assert!(
+        stderr(&o).contains("E_PRIVATE"),
+        "private 笔记要带 E_PRIVATE，实际：{}",
+        stderr(&o)
+    );
+
+    // 没有范围：必须用**新的**夹具——上面那个已经 import 过文件夹了，
+    // 否则范围非空，测的根本不是这条分支。
+    let empty = Fx::new("errcodes-noscope");
+    let o = empty.run(&["search", "任何东西"]);
+    assert_eq!(code(&o), 1, "没有范围是运行错误（1），不是「0 条结果」");
+    assert!(
+        stderr(&o).contains("E_NOSCOPE"),
+        "没有范围时要带 E_NOSCOPE，实际：{}",
+        stderr(&o)
+    );
+}
+
+// ===== --dir 是全局参数（2026-12-08 新增）=====
+//
+// 以前 --dir 只在 search/list 上有，`cathaya show --dir /tmp x` 直接 exit 2。
+// 同一个概念时有时无，对调用方是纯粹的坑。
+
+#[test]
+fn dir_is_global_and_works_on_show_and_path() {
+    let f = Fx::new("global-dir");
+    f.write("只在-dir-里.md", "# 目标\n内容\n");
+    let d = dir_arg(&f.notes());
+
+    // 状态目录是空的（没 import），全靠 --dir
+    let o = f.run(&["show", "只在-dir-里", "--dir", &d]);
+    assert_eq!(code(&o), 0, "show 也接受 --dir；stderr: {}", stderr(&o));
+    assert!(stdout(&o).contains("内容"));
+
+    let o = f.run(&["path", "只在-dir-里", "--dir", &d]);
+    assert_eq!(code(&o), 0, "path 也接受 --dir；stderr: {}", stderr(&o));
+    assert!(stdout(&o).contains("只在-dir-里.md"));
+}
+
+// ===== help 自洽（2026-12-08 新增）=====
+//
+// --json 曾经在 show/path/list/open 的子命令帮助里完全没有说明，
+// 调用方只能猜。每个子命令都必须能查到自己的参数。
+
+#[test]
+fn every_subcommand_help_documents_its_flags() {
+    for sub in ["search", "show", "path", "list", "open"] {
+        let o = Command::new(env!("CARGO_BIN_EXE_cathaya-cli"))
+            .args([sub, "--help"])
+            .env("CATHAYA_STATE_DIR", std::env::temp_dir())
+            .current_dir(std::env::temp_dir())
+            .output()
+            .expect("跑不起二进制");
+        let text = stdout(&o) + &stderr(&o);
+        let with_json = sub != "search" || !text.is_empty();
+        assert!(with_json);
+        assert!(
+            text.contains("--json"),
+            "`{sub} --help` 里必须能看到 --json 的说明，实际：\n{text}"
+        );
+        assert!(
+            text.contains("--dir"),
+            "`{sub} --help` 里必须能看到 --dir（全局参数），实际：\n{text}"
+        );
+    }
+}

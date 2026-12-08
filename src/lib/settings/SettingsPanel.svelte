@@ -98,15 +98,17 @@
     { label: "系统", value: "system" },
     { label: "衬线", value: "serif" },
   ];
-  const fontSizeOptions: { label: string; value: number }[] = [
-    { label: "小 15", value: 15 },
-    { label: "中 17", value: 17 },
-    { label: "大 19", value: 19 },
+  // 字号是**全局档位**（老大 2026-12-08 定）：影响整个界面，不只正文。
+  // 中号正文 16px，小 14 / 大 18，界面字号同步 12 / 13 / 14。
+  const fontScaleOptions: { label: string; value: Settings["fontScale"]; hint: string }[] = [
+    { label: "小", value: "small", hint: "正文 14" },
+    { label: "中", value: "medium", hint: "正文 16" },
+    { label: "大", value: "large", hint: "正文 18" },
   ];
   const lineWidthOptions: { label: string; value: number }[] = [
-    { label: "窄 720", value: 720 },
-    { label: "中 800", value: 800 },
-    { label: "宽 960", value: 960 },
+    { label: "窄 560", value: 560 },
+    { label: "中 600", value: 600 },
+    { label: "宽 720", value: 720 },
   ];
 
   function handleKeydown(e: KeyboardEvent) {
@@ -181,15 +183,17 @@
           </div>
           <div class="seg-row">
             <div class="row-text">
-              <span class="row-label">正文字号</span>
+              <span class="row-label">字体大小</span>
+              <span class="row-desc">影响整个界面，不只正文。中号即正文 16px。</span>
             </div>
-            <div class="seg" role="group" aria-label="正文字号">
-              {#each fontSizeOptions as o (o.value)}
+            <div class="seg" role="group" aria-label="字体大小">
+              {#each fontScaleOptions as o (o.value)}
                 <button
                   class="seg-cell"
-                  class:active={settings.editorFontSize === o.value}
-                  aria-pressed={settings.editorFontSize === o.value}
-                  onclick={() => setSetting("editorFontSize", o.value)}
+                  class:active={settings.fontScale === o.value}
+                  aria-pressed={settings.fontScale === o.value}
+                  title={o.hint}
+                  onclick={() => setSetting("fontScale", o.value)}
                 >
                   {o.label}
                 </button>
@@ -199,7 +203,7 @@
           <div class="seg-row">
             <div class="row-text">
               <span class="row-label">正文行宽</span>
-              <span class="row-desc">一行的最大宽度。窄行更易逐行阅读，宽行适合看表格和代码。</span>
+              <span class="row-desc">一行的最大宽度。中号 600px 约 37 个汉字，是中文长文最舒服的区间；看表格和代码可以调宽。</span>
             </div>
             <div class="seg" role="group" aria-label="正文行宽">
               {#each lineWidthOptions as o (o.value)}
@@ -263,13 +267,13 @@
   .title {
     flex: 1;
     font-weight: 600;
-    font-size: 0.95rem;
+    font-size: var(--cathaya-fs-15);
     color: var(--cathaya-fg);
   }
 
   .hint {
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     border: 1px solid var(--cathaya-border);
     border-radius: 3px;
@@ -285,7 +289,7 @@
 
   .preamble {
     margin: 0 0 1rem;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     line-height: 1.5;
   }
@@ -296,7 +300,7 @@
 
   .group-title {
     margin: 0 0 0.5rem;
-    font-size: 0.72rem;
+    font-size: var(--cathaya-fs-12);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -345,7 +349,7 @@
     border: none;
     border-radius: 5px;
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     cursor: pointer;
     transition:
@@ -377,18 +381,18 @@
   }
 
   .row-label {
-    font-size: 0.88rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-fg);
   }
 
   .row-desc {
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     line-height: 1.45;
   }
 
   .row-off {
-    font-size: 0.75rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-muted);
     opacity: 0.8;
     line-height: 1.45;
@@ -406,7 +410,7 @@
   .row-path {
     margin-top: 0.2rem;
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.73rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-fg);
     word-break: break-all;
   }
@@ -438,7 +442,7 @@
     border: 1px solid var(--cathaya-border);
     border-radius: 4px;
     font: inherit;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-fg);
     cursor: pointer;
     transition: background-color var(--cathaya-motion-fast) ease;
@@ -449,7 +453,7 @@
   }
 
   .foot-note {
-    font-size: 0.75rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-muted);
   }
 </style>
