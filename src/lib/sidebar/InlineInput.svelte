@@ -133,7 +133,7 @@
     flex: 1;
     min-width: 0;
     font: inherit;
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     padding: 1px 4px;
     color: var(--cathaya-fg);
     background: var(--cathaya-bg);
@@ -148,7 +148,7 @@
 
   .inline-error {
     flex-shrink: 0;
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-danger);
     white-space: nowrap;
   }

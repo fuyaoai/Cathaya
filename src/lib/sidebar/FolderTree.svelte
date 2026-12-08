@@ -301,7 +301,7 @@
       {@const indent = item.depth * 0.9}
 
       {#if item.path.startsWith("__creating__@")}
-        <div class="entry creating" style="padding-left: calc(0.4rem + {indent}rem);">
+        <div class="entry creating" style="padding-left: calc(0.5rem + {indent}rem);">
           {#if selection.folders.mode}
             <input
               type="checkbox"
@@ -310,8 +310,9 @@
               disabled
             />
           {/if}
-          <span class="chevron placeholder">·</span>
-          <span class="icon"><Icon name={creating?.type === "dir" ? "folder" : "document"} size={13} /></span>
+          <span class="icon">
+            <Icon name={creating?.type === "dir" ? "folder-closed" : "document"} size={14} />
+          </span>
           <InlineInput
             placeholder={creating?.type === "dir" ? "文件夹名" : "文件名（默认 .md）"}
             selectStem={false}
@@ -322,16 +323,15 @@
       {:else if item.path.startsWith("__error__@")}
         <div
           class="entry error-row"
-          style="padding-left: calc(0.4rem + {indent}rem);"
+          style="padding-left: calc(0.5rem + {indent}rem);"
           title={item.error}
         >
-          <span class="chevron placeholder">·</span>
-          <Icon name="warning" size={12} />
+          <Icon name="warning" size={14} class="icon" />
           <span class="name">{item.name}</span>
         </div>
       {:else if item.isTopLevel}
         {#if renaming === item.path}
-          <div class="root-header renaming" style="padding-left: {indent}rem;">
+          <div class="root-header renaming" style="padding-left: 0.5rem;">
             {#if selection.folders.mode}
               <input
                 type="checkbox"
@@ -343,7 +343,7 @@
                 }}
               />
             {/if}
-            <span class="icon"><Icon name="folder" size={13} /></span>
+            <span class="icon"><Icon name="folder-closed" size={14} /></span>
             <InlineInput
               initialValue={baseName(item.path)}
               selectStem={false}
@@ -356,7 +356,7 @@
             class="root-header"
             class:selected
             class:current-file={isCurrentFile}
-            style="padding-left: {indent}rem;"
+            style="padding-left: 0.5rem;"
             onclick={(e) => {
               if (selection.folders.mode) {
                 e.preventDefault();
@@ -381,13 +381,15 @@
                 }}
               />
             {/if}
-            <span class="icon"><Icon name="folder" size={13} /></span>
+            <span class="icon">
+              <Icon name={isExpanded ? "folder-open" : "folder-closed"} size={14} />
+            </span>
             <span class="root-name">{baseName(item.path)}</span>
           </button>
         {/if}
       {:else if item.isDir}
         {#if renaming === item.path}
-          <div class="entry renaming" style="padding-left: calc(0.4rem + {indent}rem);">
+          <div class="entry renaming" style="padding-left: calc(0.5rem + {indent}rem);">
             {#if selection.folders.mode}
               <input
                 type="checkbox"
@@ -399,8 +401,7 @@
                 }}
               />
             {/if}
-            <span class="chevron placeholder">·</span>
-            <span class="icon"><Icon name="folder" size={13} /></span>
+            <span class="icon"><Icon name="folder-closed" size={14} /></span>
             <InlineInput
               initialValue={item.name}
               selectStem={false}
@@ -415,7 +416,7 @@
             class:current-file={isCurrentFile}
             class:on-path={isOnPath}
             class:loop={item.linkLoop}
-            style="padding-left: calc(0.4rem + {indent}rem);"
+            style="padding-left: calc(0.5rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
                 e.preventDefault();
@@ -439,17 +440,18 @@
                 }}
               />
             {/if}
-            <span class="chevron">
-              <Icon name={isExpanded ? "chevron-down" : "chevron-right"} size={11} />
+            <!-- 不再用折叠箭头：图标本身就是状态（开盖 = 展开，合上 = 折叠）。
+                 少一个控件，层级反而更清楚——老大 2026-12-08 的要求。 -->
+            <span class="icon">
+              <Icon name={isExpanded ? "folder-open" : "folder-closed"} size={14} />
             </span>
-            <span class="icon"><Icon name="folder" size={13} /></span>
             <span class="name">{item.name}</span>
             {@render linkMark(item)}
           </button>
         {/if}
       {:else}
         {#if renaming === item.path}
-          <div class="entry renaming" style="padding-left: calc(0.4rem + {indent}rem);">
+          <div class="entry renaming" style="padding-left: calc(0.5rem + {indent}rem);">
             {#if selection.folders.mode}
               <input
                 type="checkbox"
@@ -461,7 +463,7 @@
                 }}
               />
             {/if}
-            <span class="chevron placeholder">·</span>
+            <Icon name="document" size={14} class="icon" />
             <InlineInput
               initialValue={item.name}
               selectStem={true}
@@ -475,7 +477,7 @@
             class:selected
             class:current-file={isCurrentFile}
             class:broken={item.linkBroken}
-            style="padding-left: calc(0.4rem + {indent}rem);"
+            style="padding-left: calc(0.5rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
                 e.preventDefault();
@@ -504,7 +506,7 @@
                 }}
               />
             {/if}
-            <span class="chevron placeholder">·</span>
+            <span class="icon"><Icon name="document" size={14} /></span>
             <span class="name">{item.name}</span>
             {@render linkMark(item)}
           </button>
@@ -533,11 +535,12 @@
     background: none;
     border: none;
     font: inherit;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--cathaya-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: var(--cathaya-fs-13);
+    font-weight: 500;
+    color: var(--cathaya-fg);
+    /* 不要 text-transform: uppercase —— 文件夹名是用户真实的文件名，
+       memory 和 Memory 是两个不同的东西，强行转大写是在篡改用户的数据展示 */
+    letter-spacing: 0;
     cursor: pointer;
     border-radius: 4px;
     text-align: left;
@@ -551,12 +554,10 @@
 
   .root-header.renaming {
     cursor: default;
-    text-transform: none;
   }
 
   .root-header.current-file {
-    border-left: 3px solid var(--cathaya-accent);
-    padding-left: calc(0.4rem - 3px);
+    background: var(--cathaya-selection);
   }
 
   .root-name {
@@ -577,7 +578,7 @@
     text-align: left;
     font: inherit;
     border-radius: 4px;
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     line-height: 1.4;
     box-sizing: border-box;
     transition: background-color var(--cathaya-motion-fast) ease;
@@ -604,50 +605,41 @@
     background: var(--cathaya-hover);
   }
 
-  .entry.current-file,
-  .entry.current-file:hover {
-    border-left: 3px solid var(--cathaya-accent);
-    padding-left: calc(0.4rem - 3px);
-  }
-
+  /* 与「最近」列表同一套：选中 = 浅强调底，无竖线、不反白 */
   .entry.selected,
   .entry.selected:hover,
+  .entry.current-file,
+  .entry.current-file:hover,
   .root-header.selected,
   .root-header.selected:hover {
-    background: var(--cathaya-accent-fill);
-    color: white;
+    background: var(--cathaya-selection);
+    color: inherit;
   }
 
-  .entry.selected.current-file,
-  .entry.selected.current-file:hover {
-    background: var(--cathaya-accent-fill);
-    color: white;
-    border-left: 3px solid rgba(255, 255, 255, 0.6);
+  .entry.selected:hover,
+  .entry.current-file:hover {
+    background: var(--cathaya-selection-strong);
   }
 
   .entry.on-path .name {
     font-weight: 600;
   }
 
-  .chevron {
-    display: inline-block;
-    width: 0.9em;
-    font-size: 0.95em;
-    line-height: 1;
-    text-align: center;
-    color: var(--cathaya-fg);
-    opacity: 0.75;
-    flex-shrink: 0;
-  }
-
-  .chevron.placeholder {
-    color: transparent;
-  }
-
+  /* 图标槽：固定宽度 + 居中，让文件夹图标与文件图标在同一垂直线上，
+     也让「文件夹」这类分组标题的箭头能和它们对得上 */
   .icon {
-    margin-right: 0.3rem;
-    font-size: 0.85em;
+    width: 1rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 0.35rem;
     flex-shrink: 0;
+    color: var(--cathaya-muted);
+  }
+
+  /* 展开的文件夹稍微实一点，闭合的淡一点——只靠图形区分，不靠颜色 */
+  .entry.dir .icon {
+    color: var(--cathaya-muted);
   }
 
   .name {

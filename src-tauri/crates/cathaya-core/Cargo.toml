@@ -1,6 +1,6 @@
 [package]
 name = "cathaya-core"
-version = "0.0.1"
+version = "0.1.0"
 description = "Cathaya 的纯逻辑内核：文件读取、内容搜索、frontmatter 判定。不依赖 Tauri。"
 authors = ["Cathaya Contributors"]
 edition = "2021"

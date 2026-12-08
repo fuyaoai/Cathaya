@@ -56,7 +56,7 @@
     background: var(--cathaya-surface);
     border: 1px solid var(--cathaya-border);
     box-shadow: var(--cathaya-shadow-2);
-    font-size: 0.82rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-fg);
   }
 
@@ -77,7 +77,7 @@
     border-radius: 3px;
     padding: 0.1rem 0.45rem;
     font: inherit;
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-accent);
     cursor: pointer;
   }

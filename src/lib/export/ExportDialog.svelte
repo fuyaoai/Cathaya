@@ -110,13 +110,13 @@
   .export-head .title {
     flex: 1;
     font-weight: 600;
-    font-size: 0.95rem;
+    font-size: var(--cathaya-fs-15);
     color: var(--cathaya-fg);
   }
 
   .export-head .hint {
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     border: 1px solid var(--cathaya-border);
     border-radius: 3px;
@@ -135,7 +135,7 @@
     border: 1px solid var(--cathaya-border);
     border-radius: 4px;
     font: inherit;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     cursor: pointer;
     transition:
@@ -174,7 +174,7 @@
 
   .guide {
     margin: 0.6rem 1rem 0;
-    font-size: 0.78rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     line-height: 1.6;
   }
@@ -196,7 +196,7 @@
     padding: 0.32rem 1rem;
     border-radius: 4px;
     font: inherit;
-    font-size: 0.82rem;
+    font-size: var(--cathaya-fs-13);
     cursor: pointer;
   }
 

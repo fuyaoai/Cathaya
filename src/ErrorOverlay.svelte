@@ -40,7 +40,7 @@
 
 {#if mountError}
   <div
-    style="position: fixed; inset: 0; background: #1a1a1a; color: #ff6b6b; padding: 40px; font-family: monospace; font-size: 14px; overflow: auto; z-index: 99999;"
+    style="position: fixed; inset: 0; background: #1a1a1a; color: #ff6b6b; padding: 40px; font-family: monospace; font-size: var(--cathaya-fs-15); overflow: auto; z-index: 99999;"
   >
     <h1 style="color: #ff6b6b; margin-bottom: 20px;">❌ Cathaya 加载错误</h1>
     <pre style="white-space: pre-wrap;">{mountError}</pre>

@@ -1,5 +1,32 @@
 /* Cathaya 全局样式 - P0 最小集 */
 
+/* ===== 字阶与全局字号档位 =====
+   原来全项目散着 28 种 font-size 取值（0.6 / 0.65 / 0.68 / 0.7 / 0.72 / 0.73 …），
+   这是「看哪里都觉得差一点」的主要来源之一：不是丑，是没有一套被执行的标准。
+   现在只允许这六档，其余一律走 var(--cathaya-fs-N)。
+
+   ！！为什么用 rem 而不是 px：全局字号档位（设置里的小/中/大）靠改
+   <html> 的 font-size 实现，rem 会自动跟着缩放；写成 px 就焊死了。 */
+:root {
+  --cathaya-fs-11: 0.6875rem; /* 11px @16 */
+  --cathaya-fs-12: 0.75rem; /* 12px */
+  --cathaya-fs-13: 0.8125rem; /* 13px */
+  --cathaya-fs-15: 0.9375rem; /* 15px */
+  --cathaya-fs-16: 1rem; /* 16px */
+  --cathaya-fs-20: 1.25rem; /* 20px */
+}
+
+html {
+  /* 中号基准。三档见下面 [data-font] 规则 */
+  font-size: 16px;
+}
+:root[data-font="small"] {
+  font-size: 14.6px;
+}
+:root[data-font="large"] {
+  font-size: 17.4px;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -18,7 +45,7 @@ body {
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  font-size: 15px;
+  font-size: var(--cathaya-fs-15);
   line-height: 1.6;
   color: var(--cathaya-fg);
   background: var(--cathaya-bg);
@@ -93,14 +120,23 @@ body {
   --cathaya-accent-fill: #2e7d4f;
   /* ⌘F 页内搜索 / ⌘P 结果里命中词的高亮底色 */
   --cathaya-mark-bg: #fff3a3;
-  /* 键盘焦点环（:focus-visible；鼠标点击不显示） */
-  --cathaya-focus-ring: color-mix(in srgb, var(--cathaya-accent) 65%, transparent);
+  /* 键盘焦点环（:focus-visible；鼠标点击不显示）。
+     不能复用 accent：强调绿在浅底上只有 2.4–2.8:1，低于 WCAG 1.4.11 要求的 3:1，
+     键盘用户基本看不见。MarkText 的源码注释里写的也是这个理由。 */
+  --cathaya-focus-ring: color-mix(in srgb, var(--cathaya-fg) 70%, transparent);
   /* 警示条 / 编辑器 mark 高亮的黄色 */
   --cathaya-warn-bg: #fff3a3;
   --cathaya-warn-fg: #5a4a00;
   --cathaya-warn-border: #e6d455;
   /* hover 底色：比 border 更轻，用在按钮和列表行上 */
   --cathaya-hover: rgba(0, 0, 0, 0.045);
+  /* ===== 选中态（2026-12-08 重做）=====
+     以前有两套视觉语言：左竖条 = 「当前打开的文件」、实心绿底白字 = 「多选」。
+     这等于让用户学两个概念，而且实心亮绿在暗色下配白字只有约 2.5:1 对比度。
+     现在只有**一种**语义：选中。多项被选中就是多个项都有底色。
+     「我正在看哪个文件」由标签栏承担——信息不重复。 */
+  --cathaya-selection: rgba(46, 125, 79, 0.1);
+  --cathaya-selection-strong: rgba(46, 125, 79, 0.16);
 }
 
 :root[data-theme="dark"] {
@@ -118,6 +154,8 @@ body {
   --cathaya-warning: #fbbf24;
   --cathaya-accent-fill: #3f8f66;
   --cathaya-mark-bg: rgba(255, 214, 0, 0.3);
+  --cathaya-selection: rgba(95, 180, 135, 0.16);
+  --cathaya-selection-strong: rgba(95, 180, 135, 0.24);
   --cathaya-focus-ring: color-mix(in srgb, var(--cathaya-accent) 65%, transparent);
   --cathaya-warn-bg: #5a4a00;
   --cathaya-warn-fg: #fff3a3;
@@ -171,7 +209,7 @@ input[type="checkbox"] {
 .ProseMirror h1 {
   font-size: 2em;
   font-weight: 700;
-  margin: 1em 0 0.45em;
+  margin: 1.2em 0 0.5em;
   line-height: 1.25;
   letter-spacing: -0.02em;
 }
@@ -179,7 +217,7 @@ input[type="checkbox"] {
 .ProseMirror h2 {
   font-size: 1.5em;
   font-weight: 700;
-  margin: 1.1em 0 0.4em;
+  margin: 1.5em 0 0.45em;
   line-height: 1.3;
   letter-spacing: -0.01em;
 }
@@ -187,14 +225,25 @@ input[type="checkbox"] {
 .ProseMirror h3 {
   font-size: 1.25em;
   font-weight: 600;
-  margin: 1em 0 0.35em;
+  margin: 1.3em 0 0.35em;
+  line-height: 1.4;
 }
 
-/* 正文节奏：段落比老版舒一口气（0.5em → 0.55em + 行高 1.75），
-   首元素不留顶部外边距，标题不孤悬在滚动区底部之外 */
+/* ===== 正文节奏（2026-12-08 按中文重调）=====
+   原来用的是英文软件的默认值：15px / 1.75 行高 / 段距 0.55em。
+   中文读起来行距偏紧、段落糊成一整块，这是「每一秒都在看」却一直没被
+   认真调过的地方。
+
+   关键一条：**段距必须大于行高**，否则段落边界和换行分不出来。
+      行高 1.85em = 29.6px（@16px）
+      段距 1.9em  = 30.4px  ← 略大于行高
+   相邻段落的上下 margin 会折叠，所以 1.9em 不会变成 3.8em。
+
+   （教训：初版把段距写成 1.35em 并声称"大于行距"，其实 21.6px < 29.6px，
+     是自相矛盾的数；设计稿实测 gapBiggerThanLine=false 才发现。） */
 .ProseMirror p {
-  margin: 0.55em 0;
-  line-height: 1.75;
+  margin: 1.9em 0;
+  line-height: 1.85;
 }
 
 .ProseMirror > :first-child {
@@ -204,15 +253,18 @@ input[type="checkbox"] {
 .ProseMirror ul,
 .ProseMirror ol {
   padding-left: 1.5em;
-  margin: 0.55em 0;
+  margin: 1.2em 0;
 }
 
 .ProseMirror li {
-  margin: 0.3em 0;
+  margin: 0.35em 0;
+  line-height: 1.85;
 }
 
+/* 列表项内部的段落不要额外间距——否则一个多段列表项会散开成三块 */
 .ProseMirror li > p {
-  margin: 0.1em 0;
+  margin: 0;
+  line-height: 1.85;
 }
 
 .ProseMirror code {
@@ -242,7 +294,21 @@ input[type="checkbox"] {
   border-left: 3px solid var(--cathaya-accent);
   padding-left: 1em;
   color: var(--cathaya-muted);
-  margin: 0.9em 0;
+  margin: 1.9em 0;
+}
+
+/* 引用内部的段距与正文一致，否则引用块里会挤成一条 */
+.ProseMirror blockquote p {
+  margin: 1.9em 0;
+  line-height: 1.85;
+}
+
+.ProseMirror blockquote > :first-child {
+  margin-top: 0;
+}
+
+.ProseMirror blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .ProseMirror a {

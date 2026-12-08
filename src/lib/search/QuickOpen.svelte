@@ -357,7 +357,7 @@
   onClose={onClose}
   onkeydown={handleKeydown}
   ariaLabel="快速打开"
-  width={580}
+  width={600}
   maxHeight="70vh"
 >
   <div class="search-bar">
@@ -483,7 +483,7 @@
     border: none;
     outline: none;
     color: var(--cathaya-fg);
-    font-size: 1rem;
+    font-size: var(--cathaya-fs-16);
     font: inherit;
   }
 
@@ -492,7 +492,7 @@
   }
 
   .search-bar .hint {
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     padding: 0.1rem 0.4rem;
     background: var(--cathaya-border);
@@ -509,7 +509,7 @@
     padding: 1.5rem 1rem;
     text-align: center;
     color: var(--cathaya-muted);
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
   }
 
   .empty-action {
@@ -528,7 +528,7 @@
     color: var(--cathaya-accent);
     border-radius: 4px;
     font: inherit;
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     cursor: pointer;
   }
 
@@ -545,7 +545,7 @@
     border: 1px solid var(--cathaya-border);
     border-radius: 4px;
     font: inherit;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     color: var(--cathaya-muted);
     cursor: pointer;
     transition: background-color var(--cathaya-motion-fast) ease;
@@ -565,7 +565,7 @@
   }
 
   .group-label {
-    font-size: 0.65rem;
+    font-size: var(--cathaya-fs-11);
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -601,7 +601,7 @@
   }
 
   .file-name {
-    font-size: 0.9rem;
+    font-size: var(--cathaya-fs-15);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -624,7 +624,7 @@
   }
 
   .file-parent {
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
   }
 
@@ -633,7 +633,7 @@
   }
 
   .file-snippet {
-    font-size: 0.75rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -650,7 +650,7 @@
     gap: 1rem;
     padding: 0.5rem 1rem;
     border-top: 1px solid var(--cathaya-border);
-    font-size: 0.7rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
   }
 

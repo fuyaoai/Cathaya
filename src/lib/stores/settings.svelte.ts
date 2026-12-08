@@ -15,6 +15,14 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type ThemeMode = "light" | "dark" | "system";
 
+/**
+ * 全局字号档位（老大 2026-12-08 定：三档，默认中号，中号正文 16px）。
+ *
+ * 影响的是**整个界面**，不只是正文：小 14 / 中 16 / 大 18 的正文，
+ * 界面字号同步 12 / 13 / 14。落地方式见 applyFontScale()。
+ */
+export type FontScale = "small" | "medium" | "large";
+
 /** 编辑器正文字体：系统黑体 / 衬线（长文阅读友好） */
 export type EditorFont = "system" | "serif";
 
@@ -46,8 +54,11 @@ export type Settings = {
   defaultSaveDir: string | null;
   /** 编辑器正文字体。默认系统黑体（和界面一致） */
   editorFont: EditorFont;
-  /** 编辑器正文字号（px）。默认 15，与全局基准一致 */
-  editorFontSize: number;
+  /**
+   * 全局字号档位。取代了原来的 editorFontSize（单值）。
+   * 旧配置里若只有 editorFontSize，按 migrateFontScale() 映射过来。
+   */
+  fontScale: FontScale;
   /** 编辑器正文行宽（px，正文栏的最大宽度）。默认 800，即改造前的固定值 */
   editorLineWidth: number;
 };
@@ -61,9 +72,40 @@ const DEFAULTS: Settings = {
   themeMode: "system",
   defaultSaveDir: null,
   editorFont: "system",
-  editorFontSize: 15,
-  editorLineWidth: 800,
+  fontScale: "medium",
+  editorLineWidth: 600,
 };
+
+/** 每一档对应的正文字号（px）。中号 16 是老大定的 */
+export const FONT_SCALE_BODY: Record<FontScale, number> = {
+  small: 14,
+  medium: 16,
+  large: 18,
+};
+
+/** 每一档对应的正文行高。中文舒适区 1.8–1.9 */
+export const FONT_SCALE_LINE_HEIGHT: Record<FontScale, number> = {
+  small: 1.8,
+  medium: 1.85,
+  large: 1.9,
+};
+
+/**
+ * 把老的 editorFontSize（单值）映射到新档位。
+ *
+ * 关键一条：旧默认值 15 要映射成 medium，不能映射成 small——
+ * 否则所有没动过设置的老用户一升级字号就变小了。
+ */
+function migrateFontScale(s: Partial<Settings> & { editorFontSize?: number }): FontScale {
+  if (s.fontScale === "small" || s.fontScale === "medium" || s.fontScale === "large") {
+    return s.fontScale;
+  }
+  const old = s.editorFontSize;
+  if (old == null || old === 15) return "medium";
+  if (old <= 15) return "small";
+  if (old >= 17) return "large";
+  return "medium";
+}
 
 export const settings = $state<Settings>({ ...DEFAULTS });
 
@@ -95,6 +137,23 @@ export function applyTheme(): void {
 // applyTheme 内部已经判断了，这里无脑重算即可。
 darkQuery?.addEventListener("change", () => applyTheme());
 
+/**
+ * 字号档位落地：往 <html> 写 data-font，CSS 里三档各给一套字阶 token。
+ *
+ * 为什么用属性而不是直接算 px 塞进 style：
+ *   CSS 变量在全局作用域里改一次，所有组件同时生效，不用逐个组件传值；
+ *   而且首帧之前 index.html 的内联脚本就能先写上，不会闪一下。
+ */
+export function applyFontScale(): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-font", settings.fontScale);
+  try {
+    localStorage.setItem("cathaya.fontScale", settings.fontScale);
+  } catch {
+    // 镜像而已，写不进去不影响功能
+  }
+}
+
 export async function initSettings(): Promise<void> {
   try {
     const s = await invoke<Partial<Settings> | null>("load_state", { key: "settings" });
@@ -107,7 +166,7 @@ export async function initSettings(): Promise<void> {
       settings.themeMode = s.themeMode ?? DEFAULTS.themeMode;
       settings.defaultSaveDir = s.defaultSaveDir ?? DEFAULTS.defaultSaveDir;
       settings.editorFont = s.editorFont ?? DEFAULTS.editorFont;
-      settings.editorFontSize = s.editorFontSize ?? DEFAULTS.editorFontSize;
+      settings.fontScale = migrateFontScale(s as Partial<Settings> & { editorFontSize?: number });
       settings.editorLineWidth = s.editorLineWidth ?? DEFAULTS.editorLineWidth;
     }
   } catch (e) {
@@ -116,6 +175,7 @@ export async function initSettings(): Promise<void> {
   }
   // settings.json 是权威值，覆盖 index.html 里那个 localStorage 镜像的猜测
   applyTheme();
+  applyFontScale();
 }
 
 async function persist(): Promise<void> {
@@ -137,6 +197,7 @@ export function setSetting<K extends keyof Settings>(key: K, value: Settings[K])
   if (settings[key] === value) return;
   settings[key] = value;
   if (key === "themeMode") applyTheme();
+  if (key === "fontScale") applyFontScale();
   void persist();
 }
 
@@ -153,5 +214,6 @@ export function toggleSetting(key: BooleanKeys): void {
 export function resetSettings(): void {
   Object.assign(settings, DEFAULTS);
   applyTheme();
+  applyFontScale();
   void persist();
 }

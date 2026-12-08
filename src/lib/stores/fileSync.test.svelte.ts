@@ -32,14 +32,23 @@ let unlistenCount = 0;
 let watchCalls: string[] = [];
 /** write_file 收到的参数（测保存路径用） */
 let writeCalls: { path: string; content: string }[] = [];
+/**
+ * 磁盘上的真实内容。默认按路径造一个假值。
+ *
+ * 需要显式设置的原因：saveFile 现在会在写盘前先 read_file 做 compare-and-swap
+ * （2026-12-08 修「外部修改被静默覆盖」），所以测试必须让"磁盘内容"和
+ * currentFile.content 对得上，否则会被判定为冲突而不写。
+ */
+const diskContent = new Map<string, string>();
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (cmd: string, args?: Record<string, unknown>) => {
     if (cmd === "read_file") {
       const path = args?.path as string;
       const delay = readDelay.get(path) ?? 0;
+      const content = diskContent.get(path) ?? `content-of:${path}`;
       return new Promise((resolve) =>
-        setTimeout(() => resolve({ path, content: `content-of:${path}` }), delay),
+        setTimeout(() => resolve({ path, content }), delay),
       );
     }
     if (cmd === "watch_file") {
@@ -87,6 +96,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function resetAll() {
   readDelay.clear();
+  diskContent.clear();
   listenCount = 0;
   unlistenCount = 0;
   watchCalls = [];
@@ -235,6 +245,8 @@ describe("dirty 语义（markDirtyTick / commitSerialized / saveFile）", () => 
   it("saveFile 保存前强制序列化，防抖窗口里的内容不丢", async () => {
     currentFile.path = "/a.md";
     currentFile.content = "磁盘版";
+    // 磁盘上就是"磁盘版"——CAS 检查要能通过对，才轮得到测序列化
+    diskContent.set("/a.md", "磁盘版");
     // 模拟：序列化防抖（300ms）还没跑，dirty 是过期快照
     currentFile.dirty = "旧快照";
     currentFile.dirtyState = true;

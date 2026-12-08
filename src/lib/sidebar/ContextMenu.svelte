@@ -134,7 +134,7 @@
     border-radius: 6px;
     box-shadow: var(--cathaya-shadow-2);
     padding: 4px;
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     outline: none;
   }
 
@@ -162,7 +162,7 @@
   .shortcut {
     flex-shrink: 0;
     font-family: "SF Mono", Menlo, monospace;
-    font-size: 0.75rem;
+    font-size: var(--cathaya-fs-12);
     color: var(--cathaya-muted);
   }
 

@@ -62,6 +62,19 @@ export function ensurePreview(path: string): void {
   })();
 }
 
+/**
+ * 渲染列表项时调用：有缓存就给缓存，没有就顺手发起一次读取。
+ *
+ * 为什么要这个而不是在别处批量预取：虚拟列表只渲染**当前可见的**那几项
+ * （约 6–8 条），可见才读最省。以前启动时无条件预取前 30 条，
+ * 那是 30 次整文件 IPC，只为取 110 个字符的摘要——冷启动白等。
+ */
+export function previewOrFetch(path: string): FilePreview | undefined {
+  const cached = previews.get(path);
+  if (!cached) ensurePreview(path);
+  return cached;
+}
+
 /** 文件被移除（废纸篓/永久删除） */
 export function removePreview(path: string): void {
   previews.delete(path);

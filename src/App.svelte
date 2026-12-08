@@ -59,6 +59,7 @@
     activateTab,
     openFileInTab,
     hasAnyDirty,
+    initTabs,
   } from "./lib/stores/tabs.svelte";
   import { settings, initSettings } from "./lib/stores/settings.svelte";
 
@@ -66,10 +67,12 @@
   // 不 await：这里是模块初始化期，await 不了；读完之后 $state 变化会自己重画。
   void initSettings();
 
-  // 启动时保证有一个空白标签（必须在首次渲染前，不能放 onMount）
-  if (tabs.list.length === 0) {
-    newTab();
-  }
+  // 会话恢复：还原上次打开的标签；没有可恢复的才建一个空白标签。
+  //
+  // 不 await：initFileSync 立刻建 $effect，此时 activeId 还是 null，它什么也不加载；
+  // initTabs 完成后把 activeId 写回，那个 $effect 会被重新触发，自然把文件载入。
+  // 两个异步流程因此不需要互相等。
+  void initTabs();
 
   // currentFile 跟随 activeTab 同步
   initFileSync();
@@ -511,20 +514,26 @@
         </div>
       {/if}
 
-      <!-- 主内容右下角状态信息 -->
-      <div class="content-status">
-        <span class="status-save status-{saveStatus.state}">
-          {saveStatusText}
-        </span>
-        <span class="status-sep">·</span>
-        {#if settings.useTabs && tabs.list.length > 0}
-          <span class="status-tabs">
-            标签 {tabs.list.findIndex((t) => t.id === tabs.activeId) + 1}/{tabs.list.length}
-          </span>
-          <span class="status-sep">·</span>
+      <!--
+        主内容右下角状态信息。
+        2026-12-08 做减法：撤掉常驻的「已保存 · 标签 1/3」。
+        理由——自动保存的用户预期是「它自己会存」，常驻一行"已保存"
+        除了制造噪音没有别的作用（Typora 在 macOS 上连保存按钮都没有）。
+        现在只在两种情况下露头：
+          · 有未落盘的改动 → 一个 6px 圆点（很轻，不打扰）
+          · 保存失败 → 红字（这个必须一眼看见，不能只靠 toast）
+        标签序号也不显示了——标签栏自己就摆在那里。
+      -->
+      <div class="content-status" class:has-error={saveStatus.state === "error"}>
+        {#if saveStatus.state === "error"}
+          <span class="status-error">{saveStatusText}</span>
+        {:else}
+          {#if currentFile.dirtyState || saveStatus.state === "saving"}
+            <span class="dirty-dot" title="有未保存的改动"></span>
+          {/if}
+          <!-- 字符统计走 charCount store：chars = markdown 源码长度，words = 汉字+英文单词+数字 -->
+          <span class="status-chars">{charCount.chars} 字 · {charCount.words} 词</span>
         {/if}
-        <!-- 字符统计走 charCount store：chars = markdown 源码长度，words = 汉字+英文单词+数字 -->
-        <span class="status-chars">{charCount.chars} 字符 · {charCount.words} 词</span>
       </div>
     </section>
     </div>
@@ -639,12 +648,14 @@
        的宽度(~54) + 14 的呼吸位。改 PAD_X 的话这里要跟着挪。
        竖向不用管：top + height/2 = card-gap + titlebar-h/2 = CENTER_Y，
        和红绿灯自动同一条水平线。 */
+    /* PAD_X(21) + 三颗按钮铺开(~54) + 10 的呼吸位 */
     left: 85px;
     height: var(--cathaya-titlebar-h);
     z-index: 30;
     display: flex;
     align-items: center;
-    gap: 0.1rem;
+    /* 2px：按钮之间要能看出是三个独立的目标，但又不能散开成三块 */
+    gap: 2px;
     -webkit-app-region: no-drag;
   }
 
@@ -683,7 +694,7 @@
     color: var(--cathaya-accent);
   }
 
-  .logo { font-size: 1.1rem; }
+  .logo { font-size: var(--cathaya-fs-16); }
 
   .topbar-spacer {
     flex: 1;
@@ -694,7 +705,7 @@
     display: flex;
     align-items: baseline;
     gap: 0.6rem;
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
     -webkit-app-region: no-drag;
     overflow: hidden;
   }
@@ -702,7 +713,7 @@
   .file-name { font-weight: 600; color: var(--cathaya-fg); }
   .file-path {
     color: var(--cathaya-muted);
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -719,9 +730,9 @@
     padding: 0.6rem 1rem;
     background: var(--cathaya-warn-bg);
     color: var(--cathaya-warn-fg);
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
   }
-  .bar-icon { font-size: 1rem; }
+  .bar-icon { font-size: var(--cathaya-fs-16); }
   .bar-msg { flex: 1; }
   .bar-actions { display: flex; gap: 0.4rem; }
   .bar-btn {
@@ -729,7 +740,7 @@
     background: transparent;
     border: 1px solid currentColor;
     border-radius: 3px;
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     cursor: pointer;
     color: inherit;
     transition: background-color var(--cathaya-motion-fast) ease;
@@ -756,7 +767,7 @@
     padding: 0.5rem 1rem;
     background: var(--cathaya-hover);
     color: var(--cathaya-muted);
-    font-size: 0.85rem;
+    font-size: var(--cathaya-fs-13);
   }
   .large-doc-bar .bar-msg { flex: 1; }
 
@@ -826,21 +837,32 @@
     right: 1rem;
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.72rem;
+    gap: 0.35rem;
+    font-size: var(--cathaya-fs-11);
     color: var(--cathaya-muted);
     background: var(--cathaya-bg);
-    padding: 0.2rem 0.6rem;
-    border-radius: 4px;
-    opacity: 0.7;
+    padding: 0.2rem 0.5rem;
+    border-radius: 5px;
     pointer-events: none;
     z-index: 10;
   }
-  .content-status .status-sep { opacity: 0.4; }
-  .content-status .status-saving { color: var(--cathaya-warning); }
-  .content-status .status-saved { color: var(--cathaya-accent); }
+
+  /* 有改动时的圆点：6px，比文字更轻，不会把注意力从正文抢走 */
+  .content-status .dirty-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--cathaya-warning);
+    flex-shrink: 0;
+  }
+
+  /* 出错时不压暗——错误要能一眼看到 */
+  .content-status.has-error {
+    color: var(--cathaya-danger);
+  }
+
   .content-status .status-error {
-    /* 出错是状态栏里唯一需要"被看见"的状态：加粗后从整行弱化里碑出来 */
+    /* 出错是状态栏里唯一需要"被看见"的状态 */
     color: var(--cathaya-danger);
     font-weight: 600;
   }
@@ -871,12 +893,12 @@
   .welcome-tagline {
     margin-top: 0.5rem;
     color: var(--cathaya-fg);
-    font-size: 1.1rem;
+    font-size: var(--cathaya-fs-16);
   }
   .welcome-hint {
     margin-top: 0.3rem;
     color: var(--cathaya-muted);
-    font-size: 0.9rem;
+    font-size: var(--cathaya-fs-15);
   }
   .welcome-actions {
     margin-top: 2rem;
@@ -891,7 +913,7 @@
     padding: 0.6rem 1.4rem;
     border: none;
     border-radius: 6px;
-    font-size: 0.95rem;
+    font-size: var(--cathaya-fs-15);
     cursor: pointer;
     min-width: 220px;
     transition:
@@ -931,7 +953,7 @@
   .welcome-shortcut {
     margin-top: 0.8rem;
     color: var(--cathaya-muted);
-    font-size: 0.8rem;
+    font-size: var(--cathaya-fs-13);
     font-family: "SF Mono", Menlo, monospace;
   }
 
