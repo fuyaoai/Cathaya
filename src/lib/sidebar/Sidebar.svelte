@@ -733,8 +733,8 @@
   .theme-seg {
     display: flex;
     background: var(--cathaya-hover);
-    /* 同心圆角：卡片 18px − foot 内距 8px = 10px，再减内部 padding 2px = 8px */
-    border-radius: 8px;
+    /* 同心圆角：18（卡片）− 8（foot 内距）= 10 */
+    border-radius: var(--cathaya-radius-inset);
     padding: 2px;
     gap: 2px;
   }
@@ -747,7 +747,8 @@
     justify-content: center;
     background: none;
     border: none;
-    border-radius: 5px;
+    /* 10（外层）− 2（外层 padding）= 8 */
+    border-radius: var(--cathaya-radius-tight);
     color: var(--cathaya-muted);
     cursor: pointer;
     transition:
@@ -991,7 +992,9 @@
     cursor: default;
     /* 重命名行和卡片同一套几何（整行命中区），切进/切出时位置不跳 */
     height: 100%;
-    padding: 3px 0.35rem;
+    /* 左右 8px：和 pane-header、sidebar-foot 落在同一条竖线上。
+       纵向 3px 是卡片之间的呼吸，不是对齐基准。 */
+    padding: 3px 0.5rem;
   }
 
   /* ===== 最近卡片：标题 1 行 + 摘要 2 行 + 修改时间 1 行 =====
@@ -1015,7 +1018,8 @@
     justify-content: space-between;
     gap: 1px;
     padding: 0.45rem 0.6rem;
-    border-radius: 8px;
+    /* 卡片内一层控件：18 − 8 = 10 */
+    border-radius: var(--cathaya-radius-inset);
     transition: background-color var(--cathaya-motion-fast) ease;
   }
 
@@ -1067,10 +1071,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .recent-card.selected .card-snippet,
-  .recent-card.selected .card-time {
-    color: rgba(255, 255, 255, 0.72);
-  }
+  /* 选中态改成浅强调底之后，这两行白字就看不清了（背景不是深色）。
+     它们本来是给旧的「实心绿底 + 白字」配色准备的残留。 */
 
   .checkbox {
     flex-shrink: 0;
