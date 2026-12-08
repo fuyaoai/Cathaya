@@ -1,14 +1,17 @@
 <!--
   QuickOpen.svelte
-  ⌘P 全局搜索遮罩（Spotlight 风格）
-  P3 范围：文件名 fuzzy 匹配
+  ⌘P 全局搜索遮罩（Spotlight 风格）。
+  候选文件清单由后端 list_all_files 一次返回（递归在 Rust 里，
+  替代旧版「每个目录发一次 list_dir」的遍历）；空查询显示最近打开
+  （PRD C.4），最近列表里的孤立文件也参与非空搜索。
 -->
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { open } from "@tauri-apps/plugin-dialog";
-  import { sidebar, listDir, addFolder, IGNORED_DIR_SEGMENTS, type DirEntry } from "../stores/sidebar.svelte";
+  import { sidebar } from "../stores/sidebar.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
+  import { pickAndAddFolder as pickAndAddFolderDialog } from "../dialogs";
+  import OverlayShell from "../ui/OverlayShell.svelte";
   import Icon from "../ui/Icon.svelte";
 
   let {
@@ -42,9 +45,9 @@
   let loading = $state(false);
   let contentLoading = $state(false);
 
-  // 加载所有 sidebar 文件夹下的 .md 文件名。
-  // loadAllFiles 是异步递归，快速开合面板时会有多次遍历同时在飞，
-  // 用 loadSeq 只认最新那一次：旧遍历结束时不覆盖 allFiles、不碰 loading。
+  // 候选文件清单：后端一次返回全部可打开文件（md/markdown/mdx/html/htm/pdf），
+  // 递归、忽略目录、防链接环都在 Rust 侧（cathaya-core list_files_in_dirs）。
+  // loadSeq 只认最新那一次：快速开合面板时旧请求作废。
   let loadSeq = 0;
   $effect(() => {
     if (!visible) return;
@@ -54,47 +57,25 @@
   async function loadAllFiles() {
     const mySeq = ++loadSeq;
     loading = true;
-    const files: FileResult[] = [];
-    for (const folder of sidebar.folders) {
-      await collectFiles(folder, folder.split("/").pop() || folder, files);
-      if (mySeq !== loadSeq) return; // 面板已重开，这份遍历作废
-    }
-    if (mySeq !== loadSeq) return;
-    allFiles = files;
-    loading = false;
-    selectedIndex = 0;
-  }
-
-  async function collectFiles(
-    dir: string,
-    parentName: string,
-    out: FileResult[],
-  ) {
     try {
-      const listing = await listDir(dir);
-      for (const entry of listing.entries) {
-        if (entry.is_dir) {
-          // 构建产物 / 托管目录不遍历（node_modules / target 等，与树一致）
-          if (IGNORED_DIR_SEGMENTS.includes(entry.name)) continue;
-          await collectFiles(entry.path, entry.name, out);
-        } else if (
-          entry.extension === "md" ||
-          entry.extension === "markdown" ||
-          entry.extension === "mdx" ||
-          entry.extension === "html" ||
-          entry.extension === "htm" ||
-          entry.extension === "pdf"
-        ) {
-          out.push({
-            name: entry.name,
-            path: entry.path,
-            parentName,
-            score: 0,
-          });
-        }
-      }
-    } catch (e) {
-      // 跳过无法读取的文件夹
+      const items = sidebar.folders.length
+        ? await invoke<{ name: string; path: string; parent: string }[]>(
+            "list_all_files",
+            { folders: [...sidebar.folders] },
+          )
+        : [];
+      if (mySeq !== loadSeq) return;
+      allFiles = items.map((it) => ({
+        name: it.name,
+        path: it.path,
+        parentName: it.parent,
+        score: 0,
+      }));
+    } catch {
+      if (mySeq !== loadSeq) return;
+      allFiles = [];
+    } finally {
+      if (mySeq === loadSeq) loading = false;
     }
   }
 
@@ -150,15 +131,8 @@
 
   // 空态：搜索面板里直接导入文件夹，不用关掉面板回侧边栏
   async function pickAndAddFolder() {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "选择文件夹",
-    });
-    if (typeof selected === "string") {
-      await addFolder(selected);
-      loadAllFiles();
-    }
+    const added = await pickAndAddFolderDialog();
+    if (added) loadAllFiles();
   }
 
   // 「显示更多」按钮的出现条件：任一组的显示数已经触顶，且后面可能还有
@@ -204,10 +178,34 @@
     return score;
   }
 
+  // 空查询显示「最近打开」（PRD C.4）：不用等文件清单加载完，也不用打字。
+  const RECENT_LIMIT = 10;
+
+  let recentMatches = $derived.by<FileResult[]>(() => {
+    if (query.trim()) return [];
+    return sidebar.recent.slice(0, RECENT_LIMIT).map((r) => ({
+      name: r.name,
+      path: r.path,
+      parentName: "最近打开",
+      score: 0,
+    }));
+  });
+
+  // 非空查询的候选集 = 已导入文件夹的文件 + 最近列表里的孤立文件。
+  // 后者不在任何已导入文件夹里，旧版永远搜不到（PRD C.4 记录的缺口）。
+  let candidates = $derived.by<FileResult[]>(() => {
+    if (sidebar.recent.length === 0) return allFiles;
+    const known = new Set(allFiles.map((f) => f.path));
+    const extra = sidebar.recent
+      .filter((r) => !known.has(r.path))
+      .map((r) => ({ name: r.name, path: r.path, parentName: "最近", score: 0 }));
+    return [...allFiles, ...extra];
+  });
+
   // 文件名匹配结果
   let fileMatches = $derived.by(() => {
-    if (!query.trim()) return allFiles.slice(0, fileLimit);
-    return allFiles
+    if (!query.trim()) return [];
+    return candidates
       .map((f) => ({ ...f, score: fuzzyScore(f.name, query) }))
       .filter((f) => f.score >= 0)
       .sort((a, b) => b.score - a.score)
@@ -216,7 +214,7 @@
 
   // 还有更多可加载：文件侧显示数触顶且全量还有，或内容侧触顶（后端截断）
   let hasMore = $derived(
-    (fileMatches.length >= fileLimit && allFiles.length > fileLimit) ||
+    (fileMatches.length >= fileLimit && candidates.length > fileLimit) ||
       contentResults.length >= contentLimit,
   );
 
@@ -236,7 +234,7 @@
   let contentMatches = $derived(contentMatchesByFile());
 
   /**
-   * 键盘导航用的一份扁平结果：文件名组在前、内容组在后。
+   * 键盘导航用的一份扁平结果：最近组 → 文件名组 → 内容组。
    * 上下键 / Enter 都走这个数组，selectedIndex 就是它的下标。
    */
   type FlatMatch =
@@ -245,13 +243,16 @@
 
   let combined = $derived.by<FlatMatch[]>(() => {
     const out: FlatMatch[] = [];
+    for (const r of recentMatches) out.push({ kind: "file", r });
     for (const r of fileMatches) out.push({ kind: "file", r });
     for (const r of contentMatches) out.push({ kind: "content", r });
     return out;
   });
 
-  // 文件名组在 combined 里的长度（内容组按钮算全局索引时要用）
-  let fileGroupLen = $derived(fileMatches.length);
+  // 最近组在 combined 里的长度（文件名组算全局索引时要用）
+  let recentLen = $derived(recentMatches.length);
+  // 文件名组之前的结果数（内容组按钮算全局索引时要用）
+  let fileGroupLen = $derived(recentLen + fileMatches.length);
 
   /**
    * 高亮命中词。**必须先转义再拼 HTML**——文件名和文件内容来自磁盘，
@@ -351,38 +352,53 @@
   });
 </script>
 
-{#if visible}
-  <div
-    class="quick-open-backdrop"
-    onclick={onClose}
-    onkeydown={handleKeydown}
-    role="presentation"
-  >
-    <div
-      class="quick-open"
-      onclick={(e) => e.stopPropagation()}
+<OverlayShell
+  open={visible}
+  onClose={onClose}
+  onkeydown={handleKeydown}
+  ariaLabel="快速打开"
+  width={580}
+  maxHeight="70vh"
+>
+  <div class="search-bar">
+    <span class="search-icon"><Icon name="search" size={14} /></span>
+    <input
+      bind:this={inputEl}
+      bind:value={query}
+      type="text"
+      placeholder="搜索文件名或内容…"
       onkeydown={handleKeydown}
-      role="dialog"
-      aria-modal="true"
-      tabindex="-1"
-    >
-      <div class="search-bar">
-        <span class="search-icon"><Icon name="search" size={14} /></span>
-        <input
-          bind:this={inputEl}
-          bind:value={query}
-          type="text"
-          placeholder="搜索文件名或内容…"
-          onkeydown={handleKeydown}
-        />
-        <span class="hint">Esc</span>
-      </div>
+    />
+    <span class="hint">Esc</span>
+  </div>
 
       <div class="results">
-        {#if loading}
+        {#if !query.trim() && recentMatches.length > 0}
+          <!-- 空查询：最近打开（PRD C.4）。不用等文件清单、也不用打字 -->
+          <div class="result-group">
+            <div class="group-label">最近打开</div>
+            {#each recentMatches as r, i (r.path)}
+              <button
+                class="quick-open-result"
+                class:active={i === selectedIndex}
+                data-qo-index={i}
+                onclick={() => selectFileResult(r)}
+                onmouseenter={() => (selectedIndex = i)}
+              >
+                <span class="file-info">
+                  <span class="file-name">{r.name}</span>
+                  <span class="file-parent">{r.parentName}</span>
+                </span>
+              </button>
+            {/each}
+          </div>
+        {:else if loading && !query.trim()}
           <div class="status">加载中…</div>
-        {:else if fileMatches.length === 0 && contentMatchesByFile.length === 0}
-          {#if allFiles.length === 0}
+        {:else if fileMatches.length === 0 && contentMatches.length === 0}
+          <!-- 注意：这里必须是 contentMatches（去重后的数组）。
+               旧版写的是 contentMatchesByFile.length——那是个函数的 length（形参数量，恒为 0），
+               导致「文件名没命中、只有内容命中」时会误显示空态，内容结果永远出不来。 -->
+          {#if candidates.length === 0 && !query.trim()}
             <div class="empty-action">
               <p class="status">还没有可搜索的文件夹</p>
               <button class="empty-btn" onclick={() => void pickAndAddFolder()}>
@@ -402,10 +418,10 @@
               {#each fileMatches as r, i (r.path)}
                 <button
                   class="quick-open-result"
-                  class:active={i === selectedIndex}
-                  data-qo-index={i}
+                  class:active={recentLen + i === selectedIndex}
+                  data-qo-index={recentLen + i}
                   onclick={() => selectFileResult(r)}
-                  onmouseenter={() => (selectedIndex = i)}
+                  onmouseenter={() => (selectedIndex = recentLen + i)}
                 >
                   <span class="file-info">
                     <span class="file-name">{@html highlight(r.name, query)}</span>
@@ -446,35 +462,9 @@
         <span><kbd>↵</kbd> 打开</span>
         <span><kbd>esc</kbd> 关闭</span>
       </div>
-    </div>
-  </div>
-{/if}
+</OverlayShell>
 
 <style>
-  .quick-open-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 12vh;
-    z-index: 1000;
-  }
-
-  .quick-open {
-    width: 580px;
-    max-width: 90vw;
-    max-height: 70vh;
-    background: var(--cathaya-surface);
-    border: 1px solid var(--cathaya-border);
-    border-radius: 8px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
   .search-bar {
     display: flex;
     align-items: center;
@@ -543,7 +533,7 @@
   }
 
   .empty-btn:hover {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 
@@ -558,6 +548,7 @@
     font-size: 0.8rem;
     color: var(--cathaya-muted);
     cursor: pointer;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .load-more:hover {
@@ -593,11 +584,12 @@
     cursor: pointer;
     text-align: left;
     font: inherit;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .quick-open-result:hover,
   .quick-open-result.active {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 
@@ -615,10 +607,14 @@
     white-space: nowrap;
   }
 
-  .file-name :global(mark) {
-    background: #fff3a3;
+  .file-name :global(mark),
+  .file-snippet :global(mark) {
+    /* 走 token：亮色实黄、暗色半透明黄——此前硬编码 #fff3a3，
+       暗色下浅黄底配浅灰字几乎不可读 */
+    background: var(--cathaya-mark-bg);
     color: inherit;
     padding: 0 1px;
+    border-radius: 2px;
   }
 
   .quick-open-result:hover .file-name :global(mark),

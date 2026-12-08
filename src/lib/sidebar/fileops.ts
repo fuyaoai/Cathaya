@@ -23,6 +23,7 @@ import {
 } from "../stores/sidebar.svelte";
 import { showError, showToast } from "../stores/toast.svelte";
 import { closeTabByPath, renameTabTitle } from "../stores/tabs.svelte";
+import { removePreview, renamePreview } from "../stores/recentPreview.svelte";
 
 /** 打开访达的废纸篓，用它自带的「放回原处」来恢复 */
 async function openTrash(): Promise<void> {
@@ -43,6 +44,7 @@ export async function doTrash(path: string): Promise<boolean> {
   try {
     await trashPath(path);
     closeTabByPath(path);
+    removePreview(path);
     showToast(`已移到废纸篓：${baseName(path)}`, {
       label: "打开废纸篓",
       run: () => void openTrash(),
@@ -62,6 +64,7 @@ export async function doTrashMany(paths: string[]): Promise<number> {
     try {
       await trashPath(p);
       closeTabByPath(p);
+      removePreview(p);
       ok += 1;
     } catch {
       failed.push(baseName(p));
@@ -103,6 +106,7 @@ export async function doMoveToMany(paths: string[], targetDir?: string): Promise
     try {
       await renamePath(p, dest);
       renameTabTitle(p, dest);
+      renamePreview(p, dest);
       ok += 1;
     } catch {
       failed.push(baseName(p));
@@ -146,6 +150,7 @@ export async function doDeletePermanentlyMany(paths: string[]): Promise<number> 
     try {
       await deletePathPermanently(p);
       closeTabByPath(p);
+      removePreview(p);
       success += 1;
     } catch {
       failed.push(baseName(p));
@@ -172,6 +177,7 @@ export async function doDeletePermanently(path: string): Promise<boolean> {
   try {
     await deletePathPermanently(path);
     closeTabByPath(path);
+    removePreview(path);
     showToast(`已永久删除：${name}`);
     return true;
   } catch (e) {
@@ -207,6 +213,7 @@ export async function doRename(path: string, newName: string): Promise<string | 
   try {
     await renamePath(path, newPath);
     renameTabTitle(path, newPath);
+    renamePreview(path, newPath);
     return newPath;
   } catch (e) {
     showError(`重命名失败：${String(e)}`);
@@ -260,6 +267,7 @@ export async function doMoveTo(path: string, targetDir?: string): Promise<string
   try {
     await renamePath(path, dest);
     renameTabTitle(path, dest);
+    renamePreview(path, dest);
     showToast(`已移动到 ${baseName(dir)}`);
     return dest;
   } catch (e) {

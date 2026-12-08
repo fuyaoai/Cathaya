@@ -9,9 +9,9 @@
     - 这一切和 ⌘\（整条侧边栏收掉）正交
 -->
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { onMount, onDestroy, untrack } from "svelte";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { pickAndAddFolder } from "../dialogs";
   import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
 
   import {
@@ -33,6 +33,11 @@
   import { showToast } from "../stores/toast.svelte";
   import { currentFile } from "../stores/cathaya.svelte";
   import { openFileInTab, newTab } from "../stores/tabs.svelte";
+  import {
+    previewOf,
+    ensurePreview,
+    formatMtime,
+  } from "../stores/recentPreview.svelte";
   import { settings, setSetting, type ThemeMode } from "../stores/settings.svelte";
   import {
     selection,
@@ -90,7 +95,20 @@
     }, 0);
   }
 
-  const RECENT_ROW_HEIGHT = 44;
+  // 卡片高度：标题 1 行 + 摘要 2 行 + 时间 1 行 + 内边距。
+  // 必须和下方 .recent-card 的实际高度一致（VirtualList 是定高行模型），改一起改。
+  const RECENT_CARD_HEIGHT = 86;
+
+  // 最近卡片的内容摘要预取：前 30 条后台读一次（SvelteMap 缓存；
+  // 打开/保存文件时 cathaya store 会顺手灌入最新摘要，不重复读）。
+  // 只追踪 recent 列表本身（否则 ensurePreview 里的缓存读也会被注册成依赖，
+  // 每个摘要落地都重跑一遍这个 effect）。
+  $effect(() => {
+    const paths = sidebar.recent.slice(0, 30).map((r) => r.path);
+    untrack(() => {
+      for (const p of paths) ensurePreview(p);
+    });
+  });
 
   // 都展开才需要分隔线
   let bothExpanded = $derived(!sidebar.recentCollapsed && !sidebar.foldersCollapsed);
@@ -222,18 +240,9 @@
     ]);
   }
 
-  async function pickFolder() {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "选择文件夹",
-    });
-    if (typeof selected === "string") await addFolder(selected);
-  }
-
   function foldersSectionMenu(e: MouseEvent) {
     openMenuUnderButton(e, [
-      { label: "导入文件夹…", shortcut: "⌘⇧O", onClick: () => void pickFolder() },
+      { label: "导入文件夹…", shortcut: "⌘⇧O", onClick: () => void pickAndAddFolder() },
       { label: "批量管理…", onClick: () => setMode("folders", true) },
     ]);
   }
@@ -371,18 +380,6 @@
     }
   }
 
-  function formatTime(ts: number): string {
-    const diff = Date.now() - ts;
-    const m = Math.floor(diff / 60000);
-    if (m < 1) return "刚刚";
-    if (m < 60) return `${m} 分钟前`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h} 小时前`;
-    const d = Math.floor(h / 24);
-    if (d < 7) return `${d} 天前`;
-    return new Date(ts).toLocaleDateString("zh-CN");
-  }
-
   let unpinnedCount = $derived(sidebar.recent.filter((r) => !r.pinned).length);
 </script>
 
@@ -394,6 +391,13 @@
   onfocusout={onSidebarFocusOut}
 >
   {#if !sidebar.collapsed}
+    <!--
+      顶部留白：卡片现在顶到窗口最上面，这一条给 macOS 红绿灯和它右边的
+      三个图标（折叠/搜索/新建）腾地方——那些东西画在卡片上面，
+      但 DOM 上都不在这里（红绿灯是系统画的，三个图标挂在 App.svelte 的 shell 上）。
+      所以这里只是一块空白 + 窗口拖拽区，高度必须和 --cathaya-titlebar-h 一致。
+    -->
+    <div class="sidebar-topspace" data-tauri-drag-region></div>
     <div
       class="sidebar-resizer"
       class:dragging={widthDragging}
@@ -431,7 +435,9 @@
           {#if selection.recent.mode}
             <button class="cancel-batch" onclick={() => setMode("recent", false)} title="取消多选">取消多选</button>
           {/if}
-          <button class="dots" onclick={recentSectionMenu} title="更多操作">⋯</button>
+          <button class="dots" onclick={recentSectionMenu} title="更多操作">
+            <Icon name="dots" size={14} />
+          </button>
         </header>
 
         {#if !sidebar.recentCollapsed}
@@ -439,10 +445,15 @@
             {#if sidebar.recent.length === 0}
               <div class="empty">暂无最近文件</div>
             {:else}
-              <VirtualList items={sidebar.recent} rowHeight={RECENT_ROW_HEIGHT}>
+              <VirtualList
+                items={sidebar.recent}
+                rowHeight={RECENT_CARD_HEIGHT}
+                getKey={(r) => r.path}
+              >
                 {#snippet children(r)}
                   {@const selected = isSelected("recent", r.path)}
                   {@const isCurrent = currentFile.path === r.path}
+                  {@const preview = previewOf(r.path)}
                   {#if renamingPath === r.path}
                     <div
                       class="row renaming"
@@ -468,7 +479,7 @@
                     </div>
                   {:else}
                     <button
-                      class="row recent-item"
+                      class="row recent-card"
                       class:selected
                       class:current-file={isCurrent}
                       onclick={(e) => onRecentClick(e, r.path)}
@@ -487,9 +498,14 @@
                           }}
                         />
                       {/if}
-                      <span class="info">
-                        <span class="name">{r.name}</span>
-                        <span class="meta">{formatTime(r.openedAt)}</span>
+                      <span class="card-inner">
+                        <span class="card-title">{r.name}</span>
+                        {#if preview?.snippet}
+                          <span class="card-snippet">{preview.snippet}</span>
+                        {/if}
+                        <span class="card-time">
+                          {preview?.mtime ? formatMtime(preview.mtime) : ""}
+                        </span>
                       </span>
                     </button>
                   {/if}
@@ -541,7 +557,9 @@
           {#if selection.folders.mode}
             <button class="cancel-batch" onclick={() => setMode("folders", false)} title="取消多选">取消多选</button>
           {/if}
-          <button class="dots" onclick={foldersSectionMenu} title="更多操作">⋯</button>
+          <button class="dots" onclick={foldersSectionMenu} title="更多操作">
+            <Icon name="dots" size={14} />
+          </button>
         </header>
 
         {#if !sidebar.foldersCollapsed}
@@ -617,14 +635,24 @@
     width: 280px;
     flex-shrink: 0;
     background: var(--cathaya-surface);
-    border-radius: 12px;
-    box-shadow: var(--cathaya-float-shadow);
-    margin: 0 0 0.7rem 0.7rem;
+    border-radius: var(--cathaya-card-radius);
+    box-shadow: var(--cathaya-shadow-1);
+    /* 上下缝隙一致（老大的要求），卡片看起来是"居中悬浮"的一张。
+       红绿灯不会压在上边缘上——它被 Rust 侧挪到了这条缝隙下面，
+       见 src-tauri/src/traffic_lights.rs。 */
+    margin: var(--cathaya-card-gap) 0 var(--cathaya-card-gap) var(--cathaya-card-gap);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     transition: width 0.15s ease, margin 0.15s ease;
     position: relative;
+  }
+
+  /* 给红绿灯 + 三个图标腾出的顶部留白，见 markup 里的注释 */
+  .sidebar-topspace {
+    flex-shrink: 0;
+    height: var(--cathaya-titlebar-h);
+    -webkit-app-region: drag;
   }
 
   /* 折叠 = 整条收掉并消失（不是缩成图标栏）。
@@ -690,10 +718,16 @@
     border-radius: 6px;
     color: var(--cathaya-muted);
     cursor: pointer;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
   .foot-btn:hover {
     background: var(--cathaya-hover);
     color: var(--cathaya-fg);
+  }
+  .foot-btn:active {
+    transform: scale(0.92);
   }
 
   /* 连体三格：外层给底色和圆角，里面三个 cell 无边框紧挨着，
@@ -717,11 +751,17 @@
     border-radius: 5px;
     color: var(--cathaya-muted);
     cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .seg-cell:hover {
     color: var(--cathaya-fg);
+  }
+
+  .seg-cell:active {
+    transform: scale(0.94);
   }
 
   .seg-cell.active {
@@ -770,7 +810,7 @@
   }
 
   .twist:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
     color: var(--cathaya-fg);
   }
 
@@ -813,27 +853,33 @@
   }
 
   .cancel-batch:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
     color: var(--cathaya-fg);
   }
 
   .dots {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: none;
     border: none;
     cursor: pointer;
     color: var(--cathaya-muted);
-    font-size: 1.1rem;
-    font-weight: 600;
-    line-height: 1;
-    padding: 0.1rem 0.35rem;
-    border-radius: 3px;
-    font-family: inherit;
+    padding: 0.2rem 0.35rem;
+    border-radius: 4px;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .dots:hover {
     color: var(--cathaya-fg);
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
+  }
+
+  .dots:active {
+    transform: scale(0.92);
   }
 
   .pane-scroll {
@@ -919,7 +965,7 @@
   }
 
   .all-collapsed-actions button:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 
   .row {
@@ -938,48 +984,93 @@
 
   .row.renaming {
     cursor: default;
+    /* 重命名行和卡片同一套几何（整行命中区），切进/切出时位置不跳 */
+    height: 100%;
+    padding: 3px 0.35rem;
   }
 
-  .recent-item:hover {
-    background: var(--cathaya-border);
+  /* ===== 最近卡片：标题 1 行 + 摘要 2 行 + 修改时间 1 行 =====
+     命中区必须铺满整行（高 86px）：之前卡片视觉和命中区一样大、卡片间
+     留了 3px 死区，快节奏点击时经常点进死区没反应，像「要点两遍」。
+     现在按钮铺满整行，卡片的视觉背景画在内层的 .card-inner 上。 */
+  .recent-card {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    height: 100%;
+    padding: 3px 0.35rem;
+    background: none;
   }
 
-  .recent-item.selected,
-  .recent-item.selected:hover {
-    background: var(--cathaya-accent);
+  .card-inner {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1px;
+    padding: 0.45rem 0.6rem;
+    border-radius: 8px;
+    transition: background-color var(--cathaya-motion-fast) ease;
+  }
+
+  .recent-card:hover .card-inner {
+    background: var(--cathaya-hover);
+  }
+
+  .recent-card.selected,
+  .recent-card.selected:hover {
     color: white;
   }
 
-  .recent-item.current-file {
+  .recent-card.selected .card-inner {
+    background: var(--cathaya-accent-fill);
+  }
+
+  .recent-card.current-file .card-inner {
     border-left: 3px solid var(--cathaya-accent);
-    padding-left: calc(0.8rem - 3px);
+    padding-left: calc(0.6rem - 3px);
   }
 
-  .recent-item.selected.current-file {
-    border-left: 3px solid rgba(255, 255, 255, 0.6);
+  .recent-card.selected.current-file .card-inner {
+    border-left-color: rgba(255, 255, 255, 0.6);
   }
 
-  .info {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+  .recent-card .checkbox {
+    align-self: center;
   }
 
-  .name {
+  .card-title {
     font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.35;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .meta {
-    font-size: 0.7rem;
+  .card-snippet {
+    font-size: 0.74rem;
+    line-height: 1.45;
     color: var(--cathaya-muted);
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
-  .recent-item.selected .meta {
-    color: rgba(255, 255, 255, 0.7);
+  .card-time {
+    font-size: 0.68rem;
+    line-height: 1.3;
+    color: var(--cathaya-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .recent-card.selected .card-snippet,
+  .recent-card.selected .card-time {
+    color: rgba(255, 255, 255, 0.72);
   }
 
   .checkbox {

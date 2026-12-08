@@ -15,6 +15,7 @@
   import ContextMenu from "../sidebar/ContextMenu.svelte";
   import type { MenuItem } from "../sidebar/menu";
   import Tab from "./Tab.svelte";
+  import Icon from "../ui/Icon.svelte";
 
   // 右键菜单状态放在 TabBar 而不是 Tab：同时只该有一个菜单，
   // 而且「关闭右侧」需要知道下标，那是 TabBar 才有的信息。
@@ -130,7 +131,9 @@
       </div>
     {/each}
   </div>
-  <button class="new-tab" onclick={() => newTab()} title="⌘T 新建标签">+</button>
+  <button class="new-tab" onclick={() => newTab()} title="⌘T 新建标签">
+    <Icon name="plus" size={14} />
+  </button>
 </div>
 
 {#if menu}
@@ -182,17 +185,25 @@
   .new-tab {
     flex-shrink: 0;
     width: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     background: none;
     border: none;
     border-radius: 6px;
     color: var(--cathaya-muted);
-    font-size: 1.1rem;
     cursor: pointer;
-    line-height: 1;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .new-tab:hover {
     color: var(--cathaya-fg);
     background: var(--cathaya-hover);
+  }
+
+  .new-tab:active {
+    transform: scale(0.92);
   }
 </style>

@@ -11,6 +11,7 @@
   高亮和跳转的实现在 searchHighlight.ts（ProseMirror Decoration）。
 -->
 <script lang="ts">
+  import { fly, fade } from "svelte/transition";
   import { activeEditor } from "../editor/activeEditor.svelte";
   import {
     getSearchState,
@@ -100,7 +101,7 @@
 </script>
 
 {#if visible}
-  <div class="doc-search" role="search">
+  <div class="doc-search" role="search" in:fly={{ y: -6, duration: 140 }} out:fade={{ duration: 100 }}>
     <span class="find-icon"><Icon name="search" size={13} /></span>
     <input
       bind:this={inputEl}
@@ -156,7 +157,7 @@
     padding: 0.25rem 0.35rem;
     background: var(--cathaya-surface);
     border-radius: 8px;
-    box-shadow: var(--cathaya-float-shadow);
+    box-shadow: var(--cathaya-shadow-1);
   }
 
   .find-icon {
@@ -166,7 +167,8 @@
   }
 
   input {
-    width: 160px;
+    /* 固定 160px 长关键词会被裁；给一点弹性但不顶开右侧计数器 */
+    width: clamp(160px, 24vw, 320px);
     background: none;
     border: none;
     outline: none;
@@ -189,7 +191,7 @@
   }
 
   .counter.none {
-    color: #dc2626;
+    color: var(--cathaya-danger);
   }
 
   .nav {

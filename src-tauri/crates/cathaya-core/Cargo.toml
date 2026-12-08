@@ -1,0 +1,16 @@
+[package]
+name = "cathaya-core"
+version = "0.0.1"
+description = "Cathaya 的纯逻辑内核：文件读取、内容搜索、frontmatter 判定。不依赖 Tauri。"
+authors = ["Cathaya Contributors"]
+edition = "2021"
+# 和根 package 保持一致，否则 cargo 会按更低的 MSRV 挑依赖版本
+rust-version = "1.85"
+
+# ⚠️ 这个 crate 的红线：**绝不允许依赖 tauri 或任何 GUI/webview 相关的东西**。
+# 它的全部存在意义就是能被 CLI（无图形环境）直接用。加依赖前先确认许可证是
+# MIT / Apache-2.0 / BSD / ISC（见 PRD 附录 B：GPL/AGPL/SSPL/BUSL 会堵死
+# Open Core 商业化路径）。
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -36,12 +36,28 @@ macro_rules! dprintln {
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+// ===== 从 cathaya-core 再导出 =====
+//
+// 这些东西 2026-08-18 搬到了 `crates/cathaya-core`，因为 `cathaya` CLI（PRD §13.5，
+// 让外部 AI 检索知识库）也要用，而 CLI 不能把整个 Tauri + WebKit 链接进去。
+//
+// 这里 `pub use` 再导出是**故意的**：main.rs 和现有测试还按 `cathaya_lib::xxx`
+// 引用它们，再导出之后调用方一行都不用改。要看实现去 cathaya-core。
+pub use cathaya_core::{
+    is_supported_file, list_files_in_dirs, read_md_file, search_content_in_dirs, ContentMatch,
+    FileListItem, IGNORED_DIR_SEGMENTS, MAX_FILE_BYTES,
+};
+
 // ===== 数据结构 =====
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FilePayload {
     pub path: String,
     pub content: String,
+    /// 文件修改时间（unix 毫秒）。最近列表卡片显示「今天15:35 / 10月30日13:24」这种
+    /// 具体修改时间用的；读不到（文件刚被删）为 None，前端自行兜底。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -111,20 +127,6 @@ pub struct PendingFilesInner {
 
 pub type PendingFiles = PendingFilesInner;
 
-/// 只接受我们能处理的文件，避免 Finder 里误拖个 .zip 进来。
-/// 文本类（md/txt）走 Markdown 编辑器；html/htm 走只读渲染；
-/// pdf 走内嵌查看（PdfViewer，二进制不读内容）。
-pub fn is_supported_file(path: &str) -> bool {
-    matches!(
-        Path::new(path)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref(),
-        Some("md" | "markdown" | "mdx" | "txt" | "text" | "html" | "htm" | "pdf")
-    )
-}
-
 /// 把路径塞进待打开队列，返回是否真的加了新东西（用来决定要不要 emit）
 pub fn queue_pending_files(state: &PendingFiles, incoming: Vec<String>) -> bool {
     let mut guard = state.paths.lock().unwrap();
@@ -145,30 +147,8 @@ pub fn queue_pending_files(state: &PendingFiles, incoming: Vec<String>) -> bool 
 }
 
 // ===== 工具函数（不带宏） =====
-
-/// 单个文件的读取上限。
-///
-/// 为什么要有上限：`read_to_string` 会把整个文件一次性读进内存，没有上限的话
-/// 误点一个 GB 级的文件（比如日志、数据导出，扩展名恰好是 .txt）就会把内存吃光。
-/// 而且这条路径最终要交给 Tiptap/ProseMirror，它在远小于这个数的体积上就已经不可用了，
-/// 所以这个上限的作用是「明确失败」而不是「限制功能」——宁可给一句看得懂的错误，
-/// 也不要让 app 卡死或被系统杀掉。
-///
-/// 16 MiB 的量级参考：纯中文约 550 万字，纯英文约 1600 万字符。
-pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
-
-pub fn read_md_file(path: &str) -> Result<String, String> {
-    // 先看大小再读。metadata 会跟随符号链接，拿到的是目标文件的真实大小。
-    let meta = fs::metadata(path).map_err(|e| format!("Failed to read {}: {}", path, e))?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "文件太大（{:.1} MB），Cathaya 只打开 {} MB 以内的文本文件",
-            meta.len() as f64 / (1024.0 * 1024.0),
-            MAX_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {}", path, e))
-}
+//
+// MAX_FILE_BYTES / read_md_file 搬到了 cathaya-core（见文件顶部的再导出）。
 
 pub fn write_md_file(path: &str, content: &str) -> Result<(), String> {
     let p = Path::new(path);
@@ -282,12 +262,7 @@ pub struct DirChangedEvent {
     pub kind: String,
 }
 
-/// 忽略的目录段（PRD §3.1.4 排除规则）：
-/// 这些目录的内容变化不该触发侧边栏刷新——`.git` 每次 commit 都炸一堆事件，
-/// `node_modules` / `.obsidian` 是第三方托管目录，`target` 是 Rust 编译产物
-/// （用户导入项目文件夹时，每次编译都产生几百个文件事件，刷新了也没意义）。
-pub const IGNORED_DIR_SEGMENTS: [&str; 5] = [".git", "node_modules", ".obsidian", ".Trash", "target"];
-
+/// 忽略的目录段：定义搬到了 cathaya-core（见文件顶部的再导出）。
 /// 事件要不要跳过：.tmp 临时文件 + 命中排除段的路径。
 pub fn should_skip_dir_event(path: &Path) -> bool {
     if path.extension().and_then(|e| e.to_str()) == Some("tmp") {
@@ -497,133 +472,9 @@ pub fn list_dir_inner(path: &str) -> DirListing {
 }
 
 // ===== 内容搜索 =====
-
-/// 单条内容匹配结果。
-/// `line_number` 从 1 开始，`snippet` 是匹配行的原文（已 trim）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContentMatch {
-    pub path: String,
-    pub name: String,
-    pub line_number: usize,
-    pub snippet: String,
-}
-
-/// 目录遍历深度上限（PRD §3.1.3-A ⑤：符号链接跟随的深度上限 40 层）。
-///
-/// 环已经被 visited 去重拦住（见 search_content_in_dirs），这个上限是第二道防线：
-/// 防"真·很深"的目录树把调用栈/内存拖垮，以及 canonicalize 失败（链接失效）
-/// 导致 visited 拦不住的那种边角情况。
-const MAX_SEARCH_DEPTH: usize = 40;
-
-/// 在指定文件夹列表的所有 .md 文件里搜索内容。
-///
-/// 返回最多 `limit` 条匹配，按文件路径分组。每个文件最多返回 3 条
-/// 匹配行（避免一个大文件刷屏）。匹配是大小写不敏感的子串查找。
-///
-/// **防符号链接环（PRD 立项理由 §3.1.3-A ⑤）**：遍历跟随目录符号链接
-/// （`entry.metadata()` 会解析链接），环会让"字符串层面的路径"永不相同——
-/// a 里有个指向祖先的链接，链接路径每次都是新字符串，没有 visited 去重就会
-/// 无限入栈。这里用 `canonicalize` 把目录解析成**真实路径**做 visited：
-/// 环的每一圈都落在同一个真实路径 key 上，第二次进同一个目录直接跳过。
-pub fn search_content_in_dirs(
-    folders: &[String],
-    query: &str,
-    limit: usize,
-) -> Vec<ContentMatch> {
-    if query.trim().is_empty() {
-        return vec![];
-    }
-    let q = query.to_lowercase();
-    let mut results: Vec<ContentMatch> = vec![];
-    let mut per_file_counts: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    let mut visited: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
-
-    for folder in folders {
-        if results.len() >= limit {
-            break;
-        }
-        // (路径, 深度)
-        let mut stack: Vec<(PathBuf, usize)> = vec![(PathBuf::from(folder), 0)];
-        while let Some((dir, depth)) = stack.pop() {
-            if results.len() >= limit {
-                break;
-            }
-            if depth >= MAX_SEARCH_DEPTH {
-                continue;
-            }
-            // 进目录前先去重。canonicalize 失败（目录刚被删）就退回原路径，
-            // 那种情况下环拦不住，但深度上限会兜底。
-            let real = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-            if !visited.insert(real) {
-                continue;
-            }
-            let entries = match fs::read_dir(&dir) {
-                Ok(d) => d.flatten().collect::<Vec<_>>(),
-                Err(_) => continue,
-            };
-            for entry in entries {
-                if results.len() >= limit {
-                    break;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let path = entry.path();
-                let meta = entry.metadata().ok();
-                if meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
-                    stack.push((path, depth + 1));
-                    continue;
-                }
-                // 只搜 .md / .markdown / .mdx / .txt
-                let is_text = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| matches!(e.to_lowercase().as_str(), "md" | "markdown" | "mdx" | "txt"))
-                    .unwrap_or(false);
-                if !is_text {
-                    continue;
-                }
-                // 跳过太大的文件（> 1MB 不搜内容）
-                if meta.as_ref().map(|m| m.len()).unwrap_or(0) > 1_048_576 {
-                    continue;
-                }
-                let path_str = path.to_string_lossy().to_string();
-                // 每文件条数按**真实路径**计（PRD §5.2：同一真实路径只处理一次）：
-                // 两个符号链接指向同一个文件时，不能各算各的额度，否则环里
-                // 的同一个文件会被反复搜到刷屏。
-                let file_key = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-                let count = per_file_counts
-                    .entry(file_key.to_string_lossy().to_string())
-                    .or_insert(0);
-                if *count >= 3 {
-                    continue;
-                }
-                if let Ok(content) = fs::read_to_string(&path) {
-                    for (i, line) in content.lines().enumerate() {
-                        if results.len() >= limit {
-                            break;
-                        }
-                        if line.to_lowercase().contains(&q) {
-                            *count += 1;
-                            results.push(ContentMatch {
-                                path: path_str.clone(),
-                                name: name.clone(),
-                                line_number: i + 1,
-                                snippet: line.trim().chars().take(120).collect(),
-                            });
-                            if *count >= 3 {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    results
-}
+//
+// ContentMatch / MAX_SEARCH_DEPTH / search_content_in_dirs 搬到了 cathaya-core
+// （见文件顶部的再导出）。搬的原因：`cathaya` CLI 也要搜索，但不能链接 Tauri。
 
 pub fn delete_path_inner(path: &str) -> Result<(), String> {
     let p = Path::new(path);
@@ -957,18 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn is_supported_file_filters_junk() {
-        assert!(is_supported_file("/x/a.md"));
-        assert!(is_supported_file("/x/a.MARKDOWN"));
-        assert!(is_supported_file("/x/a.txt"));
-        assert!(is_supported_file("/x/a.html"));
-        assert!(is_supported_file("/x/a.HTM"));
-        assert!(is_supported_file("/x/a.pdf"));
-        assert!(!is_supported_file("/x/a.zip"));
-        assert!(!is_supported_file("/x/无扩展名"));
-    }
-
-    #[test]
     fn list_dir_sorts_dirs_first_and_hides_dotfiles() {
         let d = TmpDir::new("list");
         fs::write(d.join("b.md"), "").unwrap();
@@ -1102,118 +941,6 @@ mod tests {
         // 顺带确认：内容确实写进去了，且 .tmp 没留下垃圾
         assert_eq!(fs::read_to_string(&p).unwrap(), "新内容");
         assert!(!d.join("笔记.md.tmp").exists(), ".tmp 应该被 rename 掉了");
-    }
-
-    /// 超过上限的文件必须**明确报错**，而不是硬读进内存。
-    ///
-    /// 用 set_len 造一个稀疏文件：它在 metadata 里是 MAX+1 字节，但实际不占磁盘，
-    /// 所以这个测试不会真的写 16 MB 出来。这同时也验证了「先看 metadata 再读」
-    /// 这个顺序是对的——如果实现改成先 read_to_string 再判断长度，
-    /// 这个测试会变慢并且真的分配 16 MB，等于自己会喊出来。
-    #[test]
-    fn read_md_file_refuses_oversized_file() {
-        let d = TmpDir::new("too-big");
-        let p = d.join("巨大.md");
-        let f = fs::File::create(&p).unwrap();
-        f.set_len(MAX_FILE_BYTES + 1).unwrap();
-        drop(f);
-
-        let err = read_md_file(&d.s("巨大.md")).expect_err("超限文件必须报错");
-        assert!(
-            err.contains("文件太大"),
-            "错误信息要让用户看得懂，而不是底层 IO 错误；实际得到: {}",
-            err
-        );
-
-        // 边界另一侧：正常大小的文件照样能读，别把上限写成了「什么都读不了」
-        let ok = d.join("正常.md");
-        fs::write(&ok, "一句话").unwrap();
-        assert_eq!(read_md_file(&d.s("正常.md")).unwrap(), "一句话");
-    }
-
-    /// 文件不存在时要报错，不能 panic。
-    /// 加了 metadata 那一步之后错误来源变了（以前是 read_to_string 报，现在是 metadata 报），
-    /// 这个测试钉住「不管从哪报，对外行为不变」。
-    #[test]
-    fn read_md_file_missing_file_is_error_not_panic() {
-        let d = TmpDir::new("missing");
-        assert!(read_md_file(&d.s("不存在.md")).is_err());
-    }
-
-    /// 目录里有符号链接环时，搜索必须在有限时间内结束，不能无限递归。
-    ///
-    /// 造法：root/loop → root 自己。`entry.metadata()` 跟随符号链接，
-    /// 所以 loop 会被当成目录；修之前遍历没有 visited 去重，链接路径每次都是
-    /// 新字符串，会无限入栈直到栈溢出 / 超时。
-    ///
-    /// 跑在子线程 + recv_timeout：cargo test 没有默认超时，真死循环的话
-    /// 测试会挂到 CI 超时而不是这里明确报错。
-    #[test]
-    fn search_survives_symlink_loop() {
-        let d = TmpDir::new("search-loop");
-        let root = d.0.clone();
-        // 环里放一个真实目标文件，证明搜索在防环的同时仍然正常工作
-        fs::write(root.join("target.md"), "cathaya 银杉 alpha").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        let root_s = root.to_string_lossy().to_string();
-        let handle = std::thread::spawn(move || {
-            let hits = search_content_in_dirs(&[root_s], "银杉", 50);
-            tx.send(hits).unwrap();
-        });
-
-        // 5 秒没返回 = 死循环
-        let hits = rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("搜索遇到符号链接环时卡死了：遍历没有 visited 去重");
-        handle.join().unwrap();
-
-        assert!(
-            hits.iter().any(|h| h.name == "target.md"),
-            "防环之后应该还能搜到真实文件，实际命中: {:?}",
-            hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>()
-        );
-        // visited 去重后同一个真实目录只处理一次，target.md 最多贡献 3 条（per_file_counts 上限）
-        let target_hits = hits.iter().filter(|h| h.name == "target.md").count();
-        assert!(
-            target_hits <= 3,
-            "环导致同一文件被反复搜：{} 条（最多应 3 条）",
-            target_hits
-        );
-    }
-
-    /// 超过 MAX_SEARCH_DEPTH 的目录不搜索（深度上限兜底）。
-    ///
-    /// 目标文件放在第 MAX_SEARCH_DEPTH+1 层，应该搜不到它。
-    /// 如果深度上限失效，这个测试会红（能搜到）。
-    #[test]
-    fn search_respects_depth_limit() {
-        let d = TmpDir::new("search-depth");
-        let root = d.0.clone();
-        let mut dir = root.clone();
-        for _ in 0..=MAX_SEARCH_DEPTH {
-            dir = dir.join("x");
-            fs::create_dir(&dir).unwrap();
-        }
-        fs::write(dir.join("deep.md"), "银杉深处 alpha").unwrap();
-
-        let root_s = root.to_string_lossy().to_string();
-        let hits = search_content_in_dirs(&[root_s.clone()], "银杉深处", 50);
-        assert!(
-            hits.is_empty(),
-            "超过深度上限的目录不该被搜索到，实际命中 {} 条",
-            hits.len()
-        );
-
-        // 对照：把同样的文件放到浅层（第 1 层），应该能搜到——证明搜索本身没坏
-        fs::write(root.join("shallow.md"), "银杉深处 alpha").unwrap();
-        let hits2 = search_content_in_dirs(&[root_s], "银杉深处", 50);
-        assert!(
-            hits2.iter().any(|h| h.name == "shallow.md"),
-            "浅层文件应该能搜到，搜索功能被深度上限误伤了"
-        );
     }
 
     /// 目录监听器：在监听目录里新建文件必须收到事件（递归）。

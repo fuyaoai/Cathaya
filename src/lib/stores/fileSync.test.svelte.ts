@@ -81,6 +81,7 @@ import {
   registerSerializeFlusher,
 } from "./cathaya.svelte";
 import { tabs } from "./tabs.svelte";
+import { sidebar } from "./sidebar.svelte";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -96,6 +97,7 @@ function resetAll() {
   currentFile.content = "";
   currentFile.dirty = null;
   currentFile.dirtyState = false;
+  sidebar.recent = [];
 }
 
 describe("initFileSync 快速切标签", () => {
@@ -172,6 +174,30 @@ describe("initFileSync 快速切标签", () => {
     await sleep(150);
 
     expect(watchCalls.at(-1)).toBe("/b.md");
+
+    cleanup();
+  });
+
+  /**
+   * 回归测试（2026-11-02 用户实测：点 PDF 必现 effect_update_depth_exceeded）：
+   * PDF 分支的状态写入跑在 initFileSync effect 的同步跟踪段内，
+   * addToRecent 先读后写 sidebar.recent——不包 untrack 的话 recent 变成
+   * effect 依赖，而 openedAt = Date.now() 每次都是新值，effect 无限自触发。
+   * 这个用例在缺少 untrack 时会把 flushSync 打进深度循环而失败。
+   */
+  it("PDF 打开：同步段写入不把 recent 变成 effect 依赖（防深度循环）", async () => {
+    const cleanup = $effect.root(() => {
+      initFileSync();
+    });
+
+    tabs.list = [{ id: "P", path: "/p/文件.pdf", title: "文件.pdf", dirty: false }];
+    tabs.activeId = "P";
+    flushSync(); // PDF 分支在此同步执行
+    await sleep(50);
+
+    expect(currentFile.path).toBe("/p/文件.pdf");
+    expect(sidebar.recent.map((r) => r.name)).toEqual(["文件.pdf"]);
+    expect(watchCalls.at(-1)).toBe("/p/文件.pdf");
 
     cleanup();
   });

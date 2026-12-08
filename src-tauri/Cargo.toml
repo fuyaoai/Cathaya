@@ -9,6 +9,20 @@ edition = "2021"
 # 不能填一个比实际构建工具链更低的数字。
 rust-version = "1.85"
 
+# ===== workspace =====
+#
+# 这个 Cargo.toml 同时是 workspace 根**和**一个 package（cargo 支持的「根
+# package + 成员」写法），这样 Tauri CLI 和现有目录结构都不用动。
+#
+# 为什么要拆出成员而不是在这里加第二个 [[bin]]：lib.rs 顶部 `use tauri::…`，
+# CLI 一旦依赖 cathaya_lib 就会把整个 Tauri + WebKit 链接进去——二进制体积
+# 暴涨、编译变慢、还可能在无图形环境下跑不起来。所以纯逻辑抽到 cathaya-core，
+# CLI 只依赖它。
+#
+# ⚠️ `cargo test` 默认只测根 package。测全部要加 `--workspace`（CI 已加）。
+[workspace]
+members = ["crates/cathaya-core", "crates/cathaya-cli"]
+
 # 关键：让 cargo 知道这是 Tauri 2 应用
 # Tauri 2 desktop 只需要 rlib 即可；staticlib/cdylib 是 mobile 才需要
 # 之前加了 staticlib/cdylib 导致 #[tauri::command] 宏在多次编译中展开冲突
@@ -20,6 +34,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+cathaya-core = { path = "crates/cathaya-core" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
@@ -28,6 +43,19 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 notify = "8"
 trash = "5.2.6"
+
+# macOS 红绿灯重定位（src/traffic_lights.rs）。
+# objc2-app-kit 本来就在依赖树里（tauri / wry 在用），版本和 Cargo.lock 里
+# 已锁的一致，所以显式声明不会多下载、多编译任何东西——只是让我们能直接
+# 调 AppKit 把红绿灯挪进侧边栏卡片里。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", features = [
+  "NSWindow",
+  "NSView",
+  "NSButton",
+  "NSControl",
+  "NSResponder",
+] }
 
 [profile.release]
 panic = "abort"

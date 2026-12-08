@@ -1,0 +1,27 @@
+[package]
+name = "cathaya-cli"
+version = "0.0.1"
+description = "cathaya —— 让外部 AI 检索 Markdown 知识库的只读命令行工具（PRD §13.5）"
+authors = ["Cathaya Contributors"]
+edition = "2021"
+rust-version = "1.85"
+
+# ⚠️ bin 名**必须**是 cathaya-cli，不能叫 cathaya：
+#   1. app 的可执行文件已经叫 `cathaya`（Cathaya.app/Contents/MacOS/cathaya，小写），
+#      而 macOS 文件系统大小写不敏感——将来把 CLI 打包成 sidecar 放进
+#      Contents/MacOS/ 会直接撞车。
+#   2. app 的 main.rs 已经把 argv 当成「要打开的文件」，同名会造成语义混乱。
+# 用户和 AI 看到的命令名仍然是 `cathaya`，靠 ~/.local/bin/cathaya 软链实现。
+[[bin]]
+name = "cathaya-cli"
+path = "src/main.rs"
+
+[dependencies]
+cathaya-core = { path = "../cathaya-core" }
+serde_json = "1"
+# clap 是 MIT / Apache-2.0 双授权，过 PRD 附录 B 的许可证红线。
+#
+# 为什么用它而不是手写参数解析：`--help` 是给 AI 看的契约的一部分（AI 会靠它
+# 判断有哪些参数可用），clap 保证 help 文本和实际接受的参数永不脱节。手写解析
+# 能省一个依赖，但参数解析是经典的隐蔽 bug 来源。这个选择是可逆的。
+clap = { version = "4", features = ["derive"] }

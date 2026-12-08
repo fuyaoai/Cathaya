@@ -16,6 +16,7 @@
   import { setActiveEditor } from "./activeEditor.svelte";
   import {
     currentFile,
+    saveFile,
     triggerAutoSave,
     updateCharCount,
     markDirtyTick,
@@ -23,9 +24,17 @@
     registerSerializeFlusher,
     LARGE_DOC_THRESHOLD,
   } from "../stores/cathaya.svelte";
+  import { settings } from "../stores/settings.svelte";
+  import { baseName } from "../stores/sidebar.svelte";
+  import { resolveDocTitle, stripExtension, composeRenamePath } from "./docTitle";
+  import { doRename } from "../sidebar/fileops";
 
   /** 序列化防抖：停止输入 300ms 才做一次全量序列化（PRD §8.1 隐患 2） */
   const SERIALIZE_DELAY = 300;
+
+  /** 衬线正文的字体栈：macOS 自带宋体优先，西文走 New York/Georgia */
+  const SERIF_STACK =
+    '"New York", "Songti SC", "Noto Serif SC", "STSong", Georgia, "Times New Roman", serif';
 
   let element: HTMLElement;
   let editor: Editor | null = $state(null);
@@ -67,6 +76,96 @@
         triggerAutoSave();
       },
     });
+  }
+
+  // 编辑器的字体/字号/行宽设置（设置面板「编辑器」组）通过 CSS 变量下发，
+  // 样式规则里 var() 取用；改设置只换变量值，不重建编辑器。
+  let editorStyle = $derived(
+    `--editor-font: ${settings.editorFont === "serif" ? SERIF_STACK : "inherit"}; ` +
+      `--editor-size: ${settings.editorFontSize}px; ` +
+      `--editor-width: ${settings.editorLineWidth}px;`,
+  );
+
+  // 文档内默认标题行（2026-11-02 老大要求）：正文不以 H1 开头时，
+  // 内容区第一行显示文档标题（front matter 的 title 字段 → 文件名去扩展名）。
+  // 正文自带 # 标题时不显示，避免重复。点击可改名（改的是文件名，纯展示不写入正文）。
+  const docTitle = $derived.by(() => {
+    if (!currentFile.path) return null; // 空白标签不显示
+    const fallback = stripExtension(baseName(currentFile.path));
+    return resolveDocTitle(currentFile.content, fallback);
+  });
+
+  // ===== 标题行点击改名 =====
+  let titleRenaming = $state(false);
+  let titleDraft = $state("");
+  let titleError = $state<string | null>(null);
+  let titleInputEl = $state<HTMLInputElement | null>(null);
+  // Enter 提交后输入框卸载会补发一次 blur，用它保证只走一次
+  let titleSettled = false;
+
+  function startTitleRename() {
+    if (!currentFile.path) return;
+    titleDraft = stripExtension(baseName(currentFile.path));
+    titleError = null;
+    titleSettled = false;
+    titleRenaming = true;
+  }
+
+  function cancelTitleRename() {
+    titleSettled = true;
+    titleRenaming = false;
+    titleError = null;
+  }
+
+  async function commitTitleRename() {
+    if (titleSettled || !titleRenaming) return;
+    const path = currentFile.path;
+    if (!path) {
+      cancelTitleRename();
+      return;
+    }
+    const base = baseName(path);
+    const oldStem = stripExtension(base);
+    const v = titleDraft.trim();
+    if (!v || v === oldStem) {
+      cancelTitleRename();
+      return; // 空 / 没改 → 取消
+    }
+    const newPath = composeRenamePath(path, v);
+    if (!newPath) {
+      titleError = "标题里不能有 / 或 :";
+      return; // 就地改错，不退出编辑
+    }
+    titleSettled = true;
+    titleRenaming = false;
+    // 改名前先把未保存内容落盘：改名后 tab.path 指向新路径，
+    // initFileSync 会从磁盘重新加载——不先存的话防抖窗口里的几键会丢。
+    await saveFile();
+    // doRename 的第二个参数是**文件名**（内部会自己拼父目录），传完整路径会重复拼接
+    const newBase = newPath.slice(newPath.lastIndexOf("/") + 1);
+    await doRename(path, newBase);
+    // tab.path 已被 doRename→renameTabTitle 更新，initFileSync 会自动
+    // 重新加载（内容相同）并把文件监听挪到新路径，这里无需再动 currentFile。
+  }
+
+  // 输入框挂载后自动聚焦并全选（改名从「选中整个标题」开始，和访达一致）
+  $effect(() => {
+    if (titleRenaming && titleInputEl) {
+      titleInputEl.focus();
+      titleInputEl.select();
+    }
+  });
+
+  function titleKeydown(e: KeyboardEvent) {
+    // 别让 ⌘W / ⌘T 之类的全局快捷键在改名输入时穿透
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void commitTitleRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancelTitleRename();
+    }
   }
 
   onMount(() => {
@@ -141,6 +240,12 @@
           // 兜底：setContent 的 cursor 不一定重置滚动位置，显式滚到顶。
           // 滚动容器是外层 .cathaya-editor（element），不是 .ProseMirror。
           element.scrollTop = 0;
+          // 切文件的轻淡入：内容硬切观感生硬，150ms 的透明度爬升
+          // 让新文档「落」进视口（不挡输入，纯视觉）。
+          element.animate?.(
+            [{ opacity: 0.45 }, { opacity: 1 }],
+            { duration: 150, easing: "ease-out" },
+          );
         } else {
           // 关文件：清空
           editor!.commands.setContent("", { emitUpdate: false });
@@ -161,7 +266,43 @@
   });
 </script>
 
-<div bind:this={element} class="cathaya-editor scrollbar-auto-hide" use:autoHideScrollbar></div>
+<div
+  bind:this={element}
+  class="cathaya-editor scrollbar-auto-hide"
+  class:has-doc-title={!!docTitle}
+  use:autoHideScrollbar
+  style={editorStyle}
+>
+  {#if docTitle}
+    <div class="doc-title-slot">
+      {#if titleRenaming}
+        <div class="doc-title-edit">
+          <input
+            bind:this={titleInputEl}
+            bind:value={titleDraft}
+            class="doc-title-input"
+            class:invalid={!!titleError}
+            aria-label="文档标题"
+            spellcheck="false"
+            autocomplete="off"
+            onkeydown={titleKeydown}
+            oninput={() => (titleError = null)}
+            onblur={() => void commitTitleRename()}
+          />
+          {#if titleError}
+            <div class="doc-title-error" role="alert">{titleError}</div>
+          {/if}
+        </div>
+      {:else}
+        <button
+          class="doc-title"
+          title="点击修改标题"
+          onclick={startTitleRename}
+        >{docTitle}</button>
+      {/if}
+    </div>
+  {/if}
+</div>
 
 <style>
   .cathaya-editor {
@@ -169,14 +310,79 @@
     width: 100%;
     padding: 2rem 4rem 4rem;
     overflow-y: auto;
+    /* 字体/字号设置走变量；默认值兜回全局基准 */
+    font-family: var(--editor-font, inherit);
+    font-size: var(--editor-size, inherit);
   }
 
-  /* 滚动条自动隐藏的全局样式在 App.svelte 里 */
+  /* 滚动条自动隐藏的样式在 global.css（.scrollbar-auto-hide） */
 
   :global(.cathaya-editor .ProseMirror) {
     min-height: 100%;
-    max-width: 800px;
+    max-width: var(--editor-width, 800px);
     margin: 0 auto;
+  }
+
+  /* 有默认标题行时给正文让出标题的高度，短文档不再多出一条滚动量 */
+  :global(.cathaya-editor.has-doc-title .ProseMirror) {
+    min-height: calc(100% - 3rem);
+  }
+
+  /* 文档内默认标题行：与 ProseMirror h1 同排版（2em/700/-0.02em），
+   * 和正文同一栏宽居中；点击把光标送到正文开头。 */
+  .doc-title-slot {
+    max-width: var(--editor-width, 800px);
+    margin: 0 auto;
+  }
+
+  .doc-title {
+    display: block;
+    width: 100%;
+    text-align: left;
+    font-size: 2em;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.45em;
+    padding: 0;
+    color: var(--cathaya-fg);
+    background: none;
+    border: none;
+    border-radius: 6px;
+    font-family: inherit;
+    cursor: text;
+    transition: background-color var(--cathaya-motion-fast) ease;
+  }
+
+  /* hover 给一层极轻底色，暗示可点（点击进入改名） */
+  .doc-title:hover {
+    background: var(--cathaya-hover);
+  }
+
+  .doc-title-input {
+    display: block;
+    width: 100%;
+    font-size: 2em;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: var(--cathaya-fg);
+    background: var(--cathaya-bg);
+    border: 1px solid var(--cathaya-accent);
+    border-radius: 6px;
+    padding: 0 0.25em;
+    outline: none;
+    font-family: inherit;
+  }
+
+  .doc-title-input.invalid {
+    border-color: var(--cathaya-danger);
+  }
+
+  .doc-title-error {
+    margin-top: 0.3rem;
+    font-size: 0.72rem;
+    color: var(--cathaya-danger);
   }
 
   /* 表格 */
@@ -189,13 +395,26 @@
   :global(.ProseMirror th),
   :global(.ProseMirror td) {
     border: 1px solid var(--cathaya-border);
-    padding: 0.4em 0.6em;
+    padding: 0.45em 0.65em;
     text-align: left;
   }
 
   :global(.ProseMirror th) {
     background: var(--cathaya-border);
     font-weight: 600;
+  }
+
+  /* 表格斑马纹：列多的时候隔行能对得上 */
+  :global(.ProseMirror tbody tr:nth-child(even)) {
+    background: rgba(127, 127, 127, 0.06);
+  }
+
+  /* 图片：撑爆行宽是最常见的排版事故，圆角和阅读区的圆角语言一致 */
+  :global(.ProseMirror img) {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    margin: 0.6em 0;
   }
 
   /* 高亮。颜色走 --cathaya-warn-*，暗色由 <html data-theme> 切换，

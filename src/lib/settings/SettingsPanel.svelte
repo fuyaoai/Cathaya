@@ -12,6 +12,8 @@
 -->
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
+  import OverlayShell from "../ui/OverlayShell.svelte";
+  import { fly, fade } from "svelte/transition";
   import {
     settings,
     setSetting,
@@ -91,6 +93,22 @@
     if (typeof picked === "string") setSetting("defaultSaveDir", picked);
   }
 
+  type EditorFont = "system" | "serif";
+  const fontOptions: { label: string; value: EditorFont }[] = [
+    { label: "系统", value: "system" },
+    { label: "衬线", value: "serif" },
+  ];
+  const fontSizeOptions: { label: string; value: number }[] = [
+    { label: "小 15", value: 15 },
+    { label: "中 17", value: 17 },
+    { label: "大 19", value: 19 },
+  ];
+  const lineWidthOptions: { label: string; value: number }[] = [
+    { label: "窄 720", value: 720 },
+    { label: "中 800", value: 800 },
+    { label: "宽 960", value: 960 },
+  ];
+
   function handleKeydown(e: KeyboardEvent) {
     // 别让 ⌘W / ⌘T 之类的全局快捷键在面板开着时穿透过去
     e.stopPropagation();
@@ -101,26 +119,18 @@
   }
 </script>
 
-{#if visible}
-  <div
-    class="settings-backdrop"
-    onclick={onClose}
-    onkeydown={handleKeydown}
-    role="presentation"
-  >
-    <div
-      class="settings"
-      onclick={(e) => e.stopPropagation()}
-      onkeydown={handleKeydown}
-      role="dialog"
-      aria-modal="true"
-      aria-label="设置"
-      tabindex="-1"
-    >
-      <header class="settings-head">
-        <span class="title">设置</span>
-        <span class="hint">Esc</span>
-      </header>
+<OverlayShell
+  open={visible}
+  onClose={onClose}
+  onkeydown={handleKeydown}
+  ariaLabel="设置"
+  width={560}
+  maxHeight="76vh"
+>
+  <header class="settings-head">
+    <span class="title">设置</span>
+    <span class="hint">Esc</span>
+  </header>
 
       <div class="settings-body">
         <p class="preamble">
@@ -149,6 +159,63 @@
         {/each}
 
         <!-- 非布尔设置：单独一段，不进上面那个 groups 循环 -->
+        <section class="group">
+          <h3 class="group-title">编辑器</h3>
+          <div class="seg-row">
+            <div class="row-text">
+              <span class="row-label">正文字体</span>
+              <span class="row-desc">衬线适合长文阅读，系统字体和 macOS 界面一致。</span>
+            </div>
+            <div class="seg" role="group" aria-label="正文字体">
+              {#each fontOptions as o (o.value)}
+                <button
+                  class="seg-cell"
+                  class:active={settings.editorFont === o.value}
+                  aria-pressed={settings.editorFont === o.value}
+                  onclick={() => setSetting("editorFont", o.value)}
+                >
+                  {o.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="seg-row">
+            <div class="row-text">
+              <span class="row-label">正文字号</span>
+            </div>
+            <div class="seg" role="group" aria-label="正文字号">
+              {#each fontSizeOptions as o (o.value)}
+                <button
+                  class="seg-cell"
+                  class:active={settings.editorFontSize === o.value}
+                  aria-pressed={settings.editorFontSize === o.value}
+                  onclick={() => setSetting("editorFontSize", o.value)}
+                >
+                  {o.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+          <div class="seg-row">
+            <div class="row-text">
+              <span class="row-label">正文行宽</span>
+              <span class="row-desc">一行的最大宽度。窄行更易逐行阅读，宽行适合看表格和代码。</span>
+            </div>
+            <div class="seg" role="group" aria-label="正文行宽">
+              {#each lineWidthOptions as o (o.value)}
+                <button
+                  class="seg-cell"
+                  class:active={settings.editorLineWidth === o.value}
+                  aria-pressed={settings.editorLineWidth === o.value}
+                  onclick={() => setSetting("editorLineWidth", o.value)}
+                >
+                  {o.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </section>
+
         <section class="group">
           <h3 class="group-title">新建文件</h3>
           <div class="path-row">
@@ -182,36 +249,9 @@
         <button class="reset-btn" onclick={resetSettings}>恢复默认</button>
         <span class="foot-note">改动立即生效并自动保存</span>
       </footer>
-    </div>
-  </div>
-{/if}
+</OverlayShell>
 
 <style>
-  .settings-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 10vh;
-    z-index: 1000;
-  }
-
-  .settings {
-    width: 560px;
-    max-width: 92vw;
-    max-height: 76vh;
-    display: flex;
-    flex-direction: column;
-    background: var(--cathaya-surface);
-    border: 1px solid var(--cathaya-border);
-    border-radius: 8px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-    overflow: hidden;
-    outline: none;
-  }
-
   .settings-head {
     flex-shrink: 0;
     display: flex;
@@ -273,7 +313,54 @@
   }
 
   .row:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
+  }
+
+  /* 编辑器设置的分段控制行：左说明，右分段按钮（和主题三格同一套语言） */
+  .seg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.55rem 0.6rem;
+    border-radius: 6px;
+  }
+
+  .seg-row:hover {
+    background: var(--cathaya-hover);
+  }
+
+  .seg {
+    display: flex;
+    background: var(--cathaya-hover);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .seg-cell {
+    padding: 0.15rem 0.6rem;
+    background: none;
+    border: none;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 0.78rem;
+    color: var(--cathaya-muted);
+    cursor: pointer;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
+  }
+
+  .seg-cell:hover {
+    color: var(--cathaya-fg);
+  }
+
+  .seg-cell.active {
+    background: var(--cathaya-surface);
+    color: var(--cathaya-accent);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
 
   .row input {
@@ -354,10 +441,11 @@
     font-size: 0.8rem;
     color: var(--cathaya-fg);
     cursor: pointer;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .reset-btn:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 
   .foot-note {

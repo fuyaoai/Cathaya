@@ -14,6 +14,7 @@
 
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { settings } from "./settings.svelte";
+import { flushRecentOrder } from "./sidebar.svelte";
 
 export type Tab = {
   id: string; // 唯一 ID
@@ -83,17 +84,26 @@ export function getActiveTab(): Tab | null {
  * - 如果当前标签是空白的 → 复用
  */
 export async function openFileInTab(path: string): Promise<string> {
+  // 切换文件 = 注意力转移的时刻，在这里统一应用「修改浮顶」的重排。
+  // 必须在切换入口（点击/命令上下文）调，不能放在 loadFile 里——
+  // loadFile 的同步前段跑在 initFileSync 的 effect 里，在那里读写
+  // sidebar.recent 会把它变成 effect 依赖 → 无限重载循环。
+  flushRecentOrder();
+
   // 0) 单文件模式：只有一个标签，就地换内容
   if (!settings.useTabs) {
     return switchSingleTabTo(path);
   }
-  // 1) 已有？激活
+  // 1) 已有？激活。
+  //    和 activateTab 一样，切走前先把当前标签的未保存内容落盘——
+  //    否则自动保存窗口里的最后几键会随 currentFile 被覆盖而悄悄丢失。
   const existing = tabs.list.find((t) => t.path === path);
   if (existing) {
+    if (existing.id !== tabs.activeId) await flushActiveTab();
     tabs.activeId = existing.id;
     return existing.id;
   }
-  // 2) 当前是空白标签？复用
+  // 2) 当前是空白标签？复用（空白标签没有可保存的内容，不用 flush）
   const current = getActiveTab();
   if (current && current.path === null && !current.dirty) {
     const name = path.split("/").pop() || path;
@@ -101,7 +111,8 @@ export async function openFileInTab(path: string): Promise<string> {
     current.title = name;
     return current.id;
   }
-  // 3) 新建
+  // 3) 新建（当前标签可能带未保存改动，同样先落盘）
+  await flushActiveTab();
   return newTab(path);
 }
 
@@ -292,6 +303,7 @@ export async function closeTabsToTheRight(id: string): Promise<void> {
 export async function activateTab(id: string): Promise<void> {
   if (id === tabs.activeId) return;
   if (!tabs.list.some((t) => t.id === id)) return;
+  flushRecentOrder();
   await flushActiveTab();
   // 落盘期间标签可能已经被关掉了
   if (!tabs.list.some((t) => t.id === id)) return;

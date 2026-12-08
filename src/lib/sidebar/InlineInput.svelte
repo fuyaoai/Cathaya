@@ -143,13 +143,13 @@
   }
 
   .inline-input.invalid {
-    border-color: #dc2626;
+    border-color: var(--cathaya-danger);
   }
 
   .inline-error {
     flex-shrink: 0;
     font-size: 0.7rem;
-    color: #dc2626;
+    color: var(--cathaya-danger);
     white-space: nowrap;
   }
 </style>

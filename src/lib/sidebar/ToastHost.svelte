@@ -3,13 +3,15 @@
   提示条的容器，挂在 App 根上。右下角堆叠，自动消失。
 -->
 <script lang="ts">
+  import { fly, fade } from "svelte/transition";
   import { toasts, dismissToast } from "../stores/toast.svelte";
+  import Icon from "../ui/Icon.svelte";
 </script>
 
 {#if toasts.list.length > 0}
   <div class="toast-host" role="status" aria-live="polite">
     {#each toasts.list as t (t.id)}
-      <div class="toast" class:error={t.kind === "error"}>
+      <div class="toast" class:error={t.kind === "error"} in:fly={{ y: 10, duration: 160 }} out:fade={{ duration: 120 }}>
         <span class="msg">{t.message}</span>
         {#if t.action}
           <button
@@ -22,8 +24,8 @@
             {t.action.label}
           </button>
         {/if}
-        <button class="close" onclick={() => dismissToast(t.id)} title="关闭">
-          ×
+        <button class="close" onclick={() => dismissToast(t.id)} title="关闭" aria-label="关闭">
+          <Icon name="xmark" size={11} />
         </button>
       </div>
     {/each}
@@ -53,14 +55,14 @@
     border-radius: 6px;
     background: var(--cathaya-surface);
     border: 1px solid var(--cathaya-border);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+    box-shadow: var(--cathaya-shadow-2);
     font-size: 0.82rem;
     color: var(--cathaya-fg);
   }
 
   .toast.error {
-    border-color: #dc2626;
-    color: #dc2626;
+    border-color: var(--cathaya-danger);
+    color: var(--cathaya-danger);
   }
 
   .msg {
@@ -90,11 +92,14 @@
 
   .close {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
     background: none;
     border: none;
-    font-size: 1rem;
-    line-height: 1;
-    padding: 0 0.2rem;
+    border-radius: 3px;
     color: var(--cathaya-muted);
     cursor: pointer;
   }

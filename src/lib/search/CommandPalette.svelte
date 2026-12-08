@@ -12,6 +12,8 @@
   } from "../stores/tabs.svelte";
   import { toggleSidebar } from "../stores/sidebar.svelte";
   import { settings, toggleSetting } from "../stores/settings.svelte";
+  import { toggleZen, zen } from "../stores/zen.svelte";
+  import OverlayShell from "../ui/OverlayShell.svelte";
 
   let {
     visible = false,
@@ -84,6 +86,12 @@
         label: "折叠/展开侧边栏",
         shortcut: "⌘\\",
         action: () => toggleSidebar(),
+      },
+      {
+        id: "zen",
+        label: zen.active ? "退出沉浸模式" : "进入沉浸模式",
+        shortcut: "⌘⇧Z",
+        action: () => toggleZen(),
       },
       {
         id: "settings",
@@ -164,21 +172,14 @@
   });
 </script>
 
-{#if visible}
-  <div
-    class="quick-open-backdrop"
-    onclick={onClose}
-    onkeydown={handleKeydown}
-    role="presentation"
-  >
-    <div
-      class="quick-open"
-      onclick={(e) => e.stopPropagation()}
-      onkeydown={handleKeydown}
-      role="dialog"
-      aria-modal="true"
-      tabindex="-1"
-    >
+<OverlayShell
+  open={visible}
+  onClose={onClose}
+  onkeydown={handleKeydown}
+  ariaLabel="命令面板"
+  width={480}
+  maxHeight="86vh"
+>
       <div class="search-bar">
         <span class="icon">⌘</span>
         <input
@@ -210,32 +211,9 @@
           {/each}
         {/if}
       </div>
-    </div>
-  </div>
-{/if}
+</OverlayShell>
 
 <style>
-  .quick-open-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 12vh;
-    z-index: 1000;
-  }
-
-  .quick-open {
-    width: 480px;
-    max-width: 90vw;
-    background: var(--cathaya-surface);
-    border: 1px solid var(--cathaya-border);
-    border-radius: 8px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-    overflow: hidden;
-  }
-
   .search-bar {
     display: flex;
     align-items: center;
@@ -292,10 +270,11 @@
     cursor: pointer;
     text-align: left;
     font: inherit;
+    transition: background-color var(--cathaya-motion-fast) ease;
   }
 
   .cmd-result.active {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     color: white;
   }
 

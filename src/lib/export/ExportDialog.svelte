@@ -7,6 +7,7 @@
 <script lang="ts">
   import { templates, parseFrontMatter } from "./templates";
   import { buildExportHtml } from "./exportPdf";
+  import OverlayShell from "../ui/OverlayShell.svelte";
 
   let {
     visible,
@@ -45,26 +46,18 @@
   }
 </script>
 
-{#if visible}
-  <div
-    class="export-backdrop"
-    role="presentation"
-    onclick={onClose}
-    onkeydown={handleKeydown}
-  >
-    <div
-      class="export-dialog"
-      onclick={(e) => e.stopPropagation()}
-      onkeydown={handleKeydown}
-      role="dialog"
-      aria-modal="true"
-      aria-label="导出 PDF"
-      tabindex="-1"
-    >
-      <header class="export-head">
-        <span class="title">导出 PDF</span>
-        <span class="hint">Esc</span>
-      </header>
+<OverlayShell
+  open={visible}
+  onClose={onClose}
+  onkeydown={handleKeydown}
+  ariaLabel="导出 PDF"
+  width={760}
+  maxHeight="86vh"
+>
+  <header class="export-head">
+    <span class="title">导出 PDF</span>
+    <span class="hint">Esc</span>
+  </header>
 
       <!-- 模板选择（标签式，切换实时预览） -->
       <div class="tpl-tabs" role="tablist">
@@ -104,36 +97,9 @@
           导出 PDF…
         </button>
       </footer>
-    </div>
-  </div>
-{/if}
+</OverlayShell>
 
 <style>
-  .export-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 8vh;
-    z-index: 1000;
-  }
-
-  .export-dialog {
-    width: 760px;
-    max-width: 94vw;
-    max-height: 86vh;
-    display: flex;
-    flex-direction: column;
-    background: var(--cathaya-surface);
-    border: 1px solid var(--cathaya-border);
-    border-radius: 8px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-    overflow: hidden;
-    outline: none;
-  }
-
   .export-head {
     display: flex;
     align-items: center;
@@ -172,16 +138,19 @@
     font-size: 0.8rem;
     color: var(--cathaya-muted);
     cursor: pointer;
+    transition:
+      background-color var(--cathaya-motion-fast) ease,
+      color var(--cathaya-motion-fast) ease;
   }
 
   .tpl-tab:hover {
     color: var(--cathaya-fg);
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 
   .tpl-tab.active {
-    background: var(--cathaya-accent);
-    border-color: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
+    border-color: var(--cathaya-accent-fill);
     color: white;
   }
 
@@ -238,16 +207,16 @@
   }
 
   .cancel:hover {
-    background: var(--cathaya-border);
+    background: var(--cathaya-hover);
   }
 
   .primary {
-    background: var(--cathaya-accent);
+    background: var(--cathaya-accent-fill);
     border: none;
     color: white;
   }
 
   .primary:hover {
-    opacity: 0.85;
+    background: color-mix(in srgb, var(--cathaya-accent-fill) 90%, #000);
   }
 </style>

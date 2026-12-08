@@ -13,17 +13,25 @@
 -->
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
+  import { flip } from "svelte/animate";
   import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
 
   let {
     items,
     rowHeight,
     overscan = 10,
+    getKey = null,
     children,
   }: {
     items: T[];
     rowHeight: number;
     overscan?: number;
+    /**
+     * 行的稳定 key（如 path）。传了之后，列表重排时 Svelte 会移动 DOM 节点，
+     * 配合下面的 animate:flip，卡片是「滑」到新位置而不是内容原地互换；
+     * 不传退回按 index（行为与旧版一致：重排 = 内容原地换，视觉上生硬）。
+     */
+    getKey?: ((item: T) => string | number) | null;
     children: Snippet<[T, number]>;
   } = $props();
 
@@ -95,8 +103,12 @@
       class="virtual-list-window"
       style="transform: translateY({offsetY}px);"
     >
-      {#each visibleItems as { item, index } (index)}
-        <div class="virtual-list-row" style="height: {rowHeight}px;">
+      {#each visibleItems as { item, index } (getKey ? getKey(item) : index)}
+        <div
+          class="virtual-list-row"
+          style="height: {rowHeight}px;"
+          animate:flip={{ duration: 220 }}
+        >
           {@render children(item, index)}
         </div>
       {/each}

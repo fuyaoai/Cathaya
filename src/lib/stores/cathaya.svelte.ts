@@ -3,7 +3,9 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { addToRecent } from "./sidebar.svelte";
+import { untrack } from "svelte";
+import { addToRecent, touchRecentModified } from "./sidebar.svelte";
+import { setPreviewFromContent } from "./recentPreview.svelte";
 import {
   getActiveTab,
   tabs,
@@ -170,19 +172,34 @@ function isBinaryViewerPath(path: string): boolean {
 }
 
 async function loadFile(path: string, gen: number): Promise<void> {
+  // 注意：这个函数的前半段是在 initFileSync 的 $effect 里同步执行的，
+  // 所以这里【绝不读、绝不写任何响应式状态】（尤其 sidebar.recent）——
+  // 否则该状态会被注册成 effect 依赖，之后每次文件操作都会重跑这个 effect，
+  // 造成「打开 → 重新加载 → 再打开」的无限循环（fileSync 测试抓过现行）。
+  // 「修改浮顶」的重排因此放在切换入口（openFileInTab/activateTab）里做。
+
   // PDF 等二进制：不 read_file（内容读不了也读不得），只登记 path + 监听，
   // 渲染交给 PdfViewer（asset:// 协议由 webview 自己解析）。
   if (isBinaryViewerPath(path)) {
     if (gen !== loadGeneration) return;
-    currentFile.path = path;
-    currentFile.content = "";
-    currentFile.dirty = null;
-    currentFile.dirtyState = false;
-    currentFile.revision++;
-    saveStatus.state = "idle";
-    saveStatus.message = "";
-    updateCharCount("");
-    addToRecent(path);
+    // ⚠️ 这段写入全部发生在本 effect 的同步跟踪段内：
+    // addToRecent 会**先读后写** sidebar.recent，不包 untrack 的话 recent
+    // 就成了本 effect 的依赖，而写入的 openedAt = Date.now() 每次都是新值，
+    // effect 立即自我重跑 → 再读再写 → 无限同步循环，直到 Svelte 拖出
+    // effect_update_depth_exceeded（2026-11-02 用户实测：点 PDF 必现）。
+    // Markdown 分支没这个问题：它的状态写入都在 await 之后（跟踪段外）。
+    untrack(() => {
+      currentFile.path = path;
+      currentFile.content = "";
+      currentFile.dirty = null;
+      currentFile.dirtyState = false;
+      currentFile.revision++;
+      saveStatus.state = "idle";
+      saveStatus.message = "";
+      updateCharCount("");
+      addToRecent(path);
+      setPreviewFromContent(path, "", Date.now());
+    });
     await ensureFileChangedListener();
     if (gen !== loadGeneration) return;
     await invoke("watch_file", { path });
@@ -190,7 +207,11 @@ async function loadFile(path: string, gen: number): Promise<void> {
   }
 
   try {
-    const result = await invoke<{ path: string; content: string }>("read_file", { path });
+    const result = await invoke<{
+      path: string;
+      content: string;
+      modified?: number;
+    }>("read_file", { path });
     // 已经切到别的文件了 → 这份内容是过期的，一个字都不能往 currentFile 里写
     if (gen !== loadGeneration) return;
 
@@ -203,7 +224,8 @@ async function loadFile(path: string, gen: number): Promise<void> {
     saveStatus.message = "";
     updateCharCount(result.content);
 
-    addToRecent(result.path);
+    addToRecent(result.path, result.modified);
+    setPreviewFromContent(result.path, result.content, result.modified);
 
     await ensureFileChangedListener();
     if (gen !== loadGeneration) return;
@@ -263,6 +285,7 @@ async function handleFileChanged(payload: { path: string; kind: string }): Promi
     currentFile.content = disk;
     currentFile.revision++;
     updateCharCount(disk);
+    setPreviewFromContent(payload.path, disk, Date.now());
   } else {
     // 本地有改动 + 磁盘也变了 = 真冲突，这才该问用户
     externalChangeNotice.visible = true;
@@ -316,6 +339,10 @@ export async function saveFile(): Promise<void> {
     currentFile.dirty = null;
     currentFile.dirtyState = false;
     setTabDirty(currentFile.path, false);
+    // 最近卡片的摘要和修改时间跟着更新（内容在手上，不用重新读盘）
+    setPreviewFromContent(currentFile.path, latest, Date.now());
+    // 最近列表排序只记时间，不立刻重排（flush 在下次切换文件/启动时应用）
+    touchRecentModified(currentFile.path, Date.now());
     saveStatus.state = "saved";
     saveStatus.message = "已保存 ✓";
 
@@ -352,7 +379,11 @@ registerSaveFlusher(flushPendingSave);
 export async function reloadFromDisk(): Promise<void> {
   if (!currentFile.path) return;
   try {
-    const result = await invoke<{ path: string; content: string }>("read_file", {
+    const result = await invoke<{
+      path: string;
+      content: string;
+      modified?: number;
+    }>("read_file", {
       path: currentFile.path,
     });
     currentFile.content = result.content;
@@ -364,6 +395,7 @@ export async function reloadFromDisk(): Promise<void> {
     saveStatus.state = "idle";
     saveStatus.message = "";
     updateCharCount(result.content);
+    setPreviewFromContent(currentFile.path, result.content, result.modified);
   } catch (err) {
     saveStatus.state = "error";
     saveStatus.message = `重载失败: ${err}`;
