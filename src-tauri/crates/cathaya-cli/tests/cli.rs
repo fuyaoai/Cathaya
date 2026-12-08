@@ -337,7 +337,7 @@ fn list_reports_total_and_source() {
 }
 
 /// `open --print` 只打印不启动 app。测试里**绝不能**真的去启动 Cathaya：
-/// CI 上没有 app，本机上会把老大正在看的窗口抢走。
+/// CI 上没有 app，本机上会把作者正在看的窗口抢走。
 #[test]
 fn open_print_does_not_launch_app() {
     let f = Fx::new("open-print");

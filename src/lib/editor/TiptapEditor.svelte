@@ -82,14 +82,14 @@
   // 样式规则里 var() 取用；改设置只换变量值，不重建编辑器。
   //
   // 字号来自全局档位（小 14 / 中 16 / 大 18），不再是一个自由数值——
-  // 老大 2026-12-08 定：要的是「整体看东西舒不舒服」，不是逐 px 调参。
+  // 作者 2026-12-08 定：要的是「整体看东西舒不舒服」，不是逐 px 调参。
   let editorStyle = $derived(
     `--editor-font: ${settings.editorFont === "serif" ? SERIF_STACK : "inherit"}; ` +
       `--editor-size: ${FONT_SCALE_BODY[settings.fontScale]}px; ` +
       `--editor-width: ${settings.editorLineWidth}px;`,
   );
 
-  // 文档内默认标题行（2026-11-02 老大要求）：正文不以 H1 开头时，
+  // 文档内默认标题行（2026-11-02 作者要求）：正文不以 H1 开头时，
   // 内容区第一行显示文档标题（front matter 的 title 字段 → 文件名去扩展名）。
   // 正文自带 # 标题时不显示，避免重复。点击可改名（改的是文件名，纯展示不写入正文）。
   const docTitle = $derived.by(() => {

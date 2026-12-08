@@ -3,7 +3,7 @@
 // 持久化到 app data 目录的 settings.json（走 Rust 的 load_state/save_state，原子写）。
 //
 // 为什么这些开关存在，而不是直接把功能删掉或写死：
-//   老大对「顶栏显示品牌+文件名」和「多标签页」两件事都还没想清楚要不要，
+//   作者对「顶栏显示品牌+文件名」和「多标签页」两件事都还没想清楚要不要，
 //   所以先做成开关自己体验一段时间，**想清楚了再决定删哪边**。
 //   也就是说这里的每一项都可能在未来变成「写死的默认行为」然后开关被删掉，
 //   这是有意的临时状态，不是设计洁癖。
@@ -16,7 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type ThemeMode = "light" | "dark" | "system";
 
 /**
- * 全局字号档位（老大 2026-12-08 定：三档，默认中号，中号正文 16px）。
+ * 全局字号档位（作者 2026-12-08 定：三档，默认中号，中号正文 16px）。
  *
  * 影响的是**整个界面**，不只是正文：小 14 / 中 16 / 大 18 的正文，
  * 界面字号同步 12 / 13 / 14。落地方式见 applyFontScale()。
@@ -76,7 +76,7 @@ const DEFAULTS: Settings = {
   editorLineWidth: 600,
 };
 
-/** 每一档对应的正文字号（px）。中号 16 是老大定的 */
+/** 每一档对应的正文字号（px）。中号 16 是作者定的 */
 export const FONT_SCALE_BODY: Record<FontScale, number> = {
   small: 14,
   medium: 16,
