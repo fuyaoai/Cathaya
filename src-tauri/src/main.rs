@@ -79,6 +79,16 @@ fn write_file(path: String, content: String) -> Result<(), String> {
     write_md_file(&path, &content)
 }
 
+/// 文件还在不在。
+///
+/// 用途：启动恢复标签时过滤掉已经被移动/删除的文件。以前不管三七二十一
+/// 就按 saved 的 path 去打开，文件没了就会在控制台抛一句
+/// "Failed to watch ...: No path was found."——用户看不懂，而且每次启动都弹。
+#[tauri::command(async)]
+fn file_exists(path: String) -> bool {
+    std::path::Path::new(&path).exists()
+}
+
 // ===== 文件监听 =====
 
 #[tauri::command]
@@ -309,6 +319,7 @@ fn main() {
             write_file,
             watch_file,
             unwatch_file,
+            file_exists,
             watch_folders,
             close_ready,
             list_dir,

@@ -55,6 +55,10 @@ vi.mock("@tauri-apps/api/core", () => ({
       watchCalls.push(args?.path as string);
       return Promise.resolve();
     }
+    if (cmd === "file_exists") {
+      // 默认都当成存在；需要模拟"文件已被移走"的用例自己覆盖
+      return Promise.resolve(true);
+    }
     if (cmd === "write_file") {
       writeCalls.push({
         path: args?.path as string,
@@ -207,7 +211,9 @@ describe("initFileSync 快速切标签", () => {
 
     expect(currentFile.path).toBe("/p/文件.pdf");
     expect(sidebar.recent.map((r) => r.name)).toEqual(["文件.pdf"]);
-    expect(watchCalls.at(-1)).toBe("/p/文件.pdf");
+    // PDF / HTML 是只读的，不该注册文件监听（2026-12-09 改）：
+    // 监听它们在 iCloud 占位文件、权限受限目录下会失败并抛未捕获的 Promise 错误。
+    expect(watchCalls).not.toContain("/p/文件.pdf");
 
     cleanup();
   });

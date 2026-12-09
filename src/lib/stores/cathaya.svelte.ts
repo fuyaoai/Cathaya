@@ -200,6 +200,14 @@ async function loadFile(path: string, gen: number): Promise<void> {
   // 渲染交给 PdfViewer（asset:// 协议由 webview 自己解析）。
   if (isBinaryViewerPath(path)) {
     if (gen !== loadGeneration) return;
+    // 先确认文件还在：不存在的话 PDF 视图会白屏，用户不知道发生了什么
+    const alive = await invoke<boolean>("file_exists", { path }).catch(() => true);
+    if (gen !== loadGeneration) return;
+    if (!alive) {
+      saveStatus.state = "error";
+      saveStatus.message = "文件不存在或已被移动";
+      return;
+    }
     // ⚠️ 这段写入全部发生在本 effect 的同步跟踪段内：
     // addToRecent 会**先读后写** sidebar.recent，不包 untrack 的话 recent
     // 就成了本 effect 的依赖，而写入的 openedAt = Date.now() 每次都是新值，
@@ -220,7 +228,12 @@ async function loadFile(path: string, gen: number): Promise<void> {
     });
     await ensureFileChangedListener();
     if (gen !== loadGeneration) return;
-    await invoke("watch_file", { path });
+    // PDF / HTML 是只读的：改了也没法合并回来，监听没有意义。
+    // 之前这里照样 watch_file，遇到 iCloud 占位文件、权限受限的目录、
+    // 或者路径上带符号链接时 notify 会返回 "No path was found"，
+    // 而这个 await 没有 catch → 变成未捕获的 Promise 错误弹给用户
+    // （2026-12-09 作者打开桌面上的 PDF 实测到）。
+    await invoke("unwatch_file").catch(() => {});
     return;
   }
 
@@ -248,7 +261,9 @@ async function loadFile(path: string, gen: number): Promise<void> {
     await ensureFileChangedListener();
     if (gen !== loadGeneration) return;
 
-    await invoke("watch_file", { path });
+    // 监听失败只意味着"收不到外部修改提示"，不该让打开文件这件事失败。
+    // 典型失败场景：iCloud 占位文件、权限受限目录、路径含符号链接。
+    await invoke("watch_file", { path }).catch(() => {});
   } catch (err) {
     // 出错提示也要认代：切走之后再冒出「打开失败」是在说别人的事
     if (gen !== loadGeneration) return;
