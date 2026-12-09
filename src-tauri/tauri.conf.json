@@ -22,7 +22,8 @@
         "fullscreen": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "decorations": true
+        "decorations": true,
+        "acceptFirstMouse": true
       }
     ],
     "security": {
