@@ -73,7 +73,7 @@ const DEFAULTS: Settings = {
   defaultSaveDir: null,
   editorFont: "system",
   fontScale: "medium",
-  editorLineWidth: 600,
+  editorLineWidth: 720,
 };
 
 /** 每一档对应的正文字号（px）。中号 16 是作者定的 */
