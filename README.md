@@ -143,10 +143,13 @@ cd src-tauri && cargo test --workspace   # Rust（含 CLI 契约测试）
 ### 发版
 
 ```bash
-scripts/release.sh patch      # 0.2.0 → 0.2.1（修 bug、改样式）
-scripts/release.sh minor      # 0.2.1 → 0.3.0（加功能）
+scripts/release.sh patch      # 0.2.0 → 0.2.1  ← 默认用这个
+scripts/release.sh minor      # 0.2.1 → 0.3.0  ← 只在有实质新功能时
 scripts/release.sh 0.5.0      # 指定版本
 ```
+
+**默认 patch。** 修 bug、调样式、改文案、优化性能，一律走 patch。
+minor 留给「用户能明显感觉到多了一个能力」的版本，别为了凑数去动它。
 
 一条命令做完：同步四处版本号 → 提交 → 打 tag → 构建 → 打 dmg → 发 GitHub Release。
 
