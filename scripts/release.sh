@@ -3,9 +3,12 @@
 # 发一个版本。一条命令做完：改版本号 → 提交 → 打 tag → 构建 → 打 dmg → 发 GitHub Release。
 #
 # 用法：
-#   scripts/release.sh 0.2.0          # 发一个具体版本
-#   scripts/release.sh patch          # 0.2.0 → 0.2.1
-#   scripts/release.sh minor          # 0.2.1 → 0.3.0
+#   scripts/release.sh patch          # 0.2.0 → 0.2.1  ← 默认用这个
+#   scripts/release.sh minor          # 0.2.1 → 0.3.0  ← 只在有实质新功能时
+#   scripts/release.sh 0.5.0          # 发一个具体版本
+#
+# 作者 2026-12-09 定：**默认 patch**。小改动别去动中间的版本号，
+# minor 留给「用户能明显感觉到多了一个能力」的版本。
 #
 # 发之前必须先在 CHANGELOG.md 里写好 `## [x.y.z] — 日期` 那一节——
 # 版本说明是给人看的，不该由脚本从 commit message 拼出来。
