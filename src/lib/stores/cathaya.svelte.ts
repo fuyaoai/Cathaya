@@ -4,12 +4,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { untrack } from "svelte";
-import { addToRecent, touchRecentModified } from "./sidebar.svelte";
+import { addToRecent, createNewFile, listDir, touchRecentModified } from "./sidebar.svelte";
 import { setPreviewFromContent } from "./recentPreview.svelte";
 import {
   getActiveTab,
   tabs,
   setTabDirty,
+  setTabPath,
   registerSaveFlusher,
 } from "./tabs.svelte";
 
@@ -32,12 +33,25 @@ export const currentFile = $state<{
    */
   dirtyState: boolean;
   revision: number; // 每次「内容来自磁盘」就 +1，编辑器靠它判断要不要重灌
+  /**
+   * 草稿的目标目录（path 为 null 时才有意义）。
+   * 用户真的敲了字，saveFile 会按它把文件创建出来。
+   */
+  pendingDir: string | null;
+  /**
+   * 草稿标题（用户在第一行敲的内容）。
+   * 落盘时优先拿它当文件名；空的话才用当天日期。
+   * 放在这里而不是 TiptapEditor 本地，是因为落盘逻辑在 store 里。
+   */
+  draftTitle: string;
 }>({
   path: null,
   content: "",
   dirty: null,
   dirtyState: false,
   revision: 0,
+  pendingDir: null,
+  draftTitle: "",
 });
 
 // 保存状态
@@ -117,6 +131,8 @@ export function initFileSync(): void {
     if (!tab) {
       // 没有标签
       currentFile.path = null;
+      currentFile.pendingDir = null;
+      currentFile.draftTitle = "";
       currentFile.content = "";
       currentFile.dirty = null;
       currentFile.dirtyState = false;
@@ -130,8 +146,10 @@ export function initFileSync(): void {
       // 有路径：读 + 监听
       void loadFile(tab.path, gen);
     } else {
-      // 空白标签
+      // 草稿标签：还没落盘，但记着该存进哪个目录
       currentFile.path = null;
+      currentFile.pendingDir = tab.pendingDir ?? null;
+      currentFile.draftTitle = "";
       currentFile.content = "";
       currentFile.dirty = null;
       currentFile.dirtyState = false;
@@ -315,8 +333,99 @@ function friendlySaveError(err: unknown): string {
   return `保存失败: ${s}`;
 }
 
+/** 文件名里不能出现 / : 之类；换行、连续空白也压掉 */
+function sanitizeFileName(raw: string): string {
+  const cleaned = raw
+    .replace(/[/:\\]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  return cleaned || todayName();
+}
+
+/** 今天日期，用作草稿的默认文件名（2026-12-09） */
+function todayName(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/** 在 dir 里找一个没被占用的「base.md」/「base 2.md」… */
+async function freeName(dir: string, base: string): Promise<string> {
+  let taken = new Set<string>();
+  try {
+    const listing = await listDir(dir, true);
+    taken = new Set(listing.entries.map((e) => e.name));
+  } catch {
+    // 读不了就直接用基名，让 create_file 去报真正的错
+  }
+  if (!taken.has(`${base}.md`)) return `${base}.md`;
+  for (let i = 2; i < 1000; i += 1) {
+    const name = `${base} ${i}.md`;
+    if (!taken.has(name)) return name;
+  }
+  return `${base} ${Date.now()}.md`;
+}
+
+/**
+ * 把内存草稿真正写到磁盘上。
+ *
+ * 时机是「用户敲了第一个字」——不是点新建的那一刻。这样：
+ *   · 点新建又什么都没写 → 磁盘上不会多一个空文件
+ *   · 写了就立刻落盘 → 不会出现「空白标签里写的内容切走就没了」
+ *
+ * @returns 落盘成功返回 true；失败会把错误写进 saveStatus
+ */
+async function materializeDraft(content: string): Promise<boolean> {
+  const dir = currentFile.pendingDir;
+  if (!dir) return false;
+  const tab = getActiveTab();
+  try {
+    // 文件名优先用用户在标题行敲的内容，没敲就用当天日期
+    const base = currentFile.draftTitle.trim() || todayName();
+    const name = await freeName(dir, sanitizeFileName(base));
+    const path = await createNewFile(dir, name);
+
+    // 顺序很关键：**先把内容写进文件，再改 currentFile.path**。
+    // path 一改，initFileSync 的 $effect 会从磁盘重新加载，把 dirty 清空。
+    // 如果那时候文件还是空的（只 create 没 write），用户写的内容就没了。
+    await invoke("write_file", { path, content });
+
+    currentFile.path = path;
+    currentFile.pendingDir = null;
+    currentFile.content = content;
+    currentFile.dirty = null;
+    currentFile.dirtyState = false;
+    if (tab) {
+      setTabPath(tab.id, path, name);
+      setTabDirty(path, false);
+    }
+    addToRecent(path);
+    saveStatus.state = "saved";
+    saveStatus.message = "已保存 ✓";
+    return true;
+  } catch (e) {
+    saveStatus.state = "error";
+    saveStatus.message = `新建失败：${e}`;
+    return false;
+  }
+}
+
 export async function saveFile(opts: { force?: boolean } = {}): Promise<void> {
-  if (!currentFile.path) return;
+  // 草稿还没有路径：只有真的写了内容才创建文件
+  if (!currentFile.path) {
+    if (!currentFile.pendingDir) return;
+    const latest = serializeFlusher ? serializeFlusher() : currentFile.dirty;
+    if (!latest || !latest.trim()) return;
+    // materializeDraft 内部已经把内容写进新文件了，不需要再走下面的 write_file
+    await materializeDraft(latest);
+    return;
+  }
+  // 落盘之后路径一定有了，但 TS 看不出 materializeDraft 的副作用，
+  // 取一个局部变量把类型收窄一次。
+  const path = currentFile.path;
+  if (!path) return;
   if (!currentFile.dirtyState && currentFile.dirty === null) return;
 
   saveStatus.state = "saving";
@@ -341,30 +450,30 @@ export async function saveFile(opts: { force?: boolean } = {}): Promise<void> {
     // 用户会看到提示条挂着，而磁盘上的 agent 改动已经被静默覆盖了。
     //
     // force = true 时跳过（用户明确选了「保留我的改动」）。
-    if (!opts.force && (await diskDiverged(currentFile.path, currentFile.content))) {
+    if (!opts.force && (await diskDiverged(path, currentFile.content))) {
       saveStatus.state = "idle";
       saveStatus.message = "";
       externalChangeNotice.visible = true;
-      externalChangeNotice.path = currentFile.path;
+      externalChangeNotice.path = path;
       externalChangeNotice.kind = "write";
       return;
     }
 
     await invoke("write_file", {
-      path: currentFile.path,
+      path,
       content: latest,
     });
     currentFile.content = latest;
     currentFile.dirty = null;
     currentFile.dirtyState = false;
-    setTabDirty(currentFile.path, false);
+    setTabDirty(path, false);
     // 落盘成功 = 写之前那个 CAS 检查已确认没冲突，任何残留的提示条都是过时的
     externalChangeNotice.visible = false;
     externalChangeNotice.kind = "";
     // 最近卡片的摘要和修改时间跟着更新（内容在手上，不用重新读盘）
-    setPreviewFromContent(currentFile.path, latest, Date.now());
+    setPreviewFromContent(path, latest, Date.now());
     // 最近列表排序只记时间，不立刻重排（flush 在下次切换文件/启动时应用）
-    touchRecentModified(currentFile.path, Date.now());
+    touchRecentModified(path, Date.now());
     saveStatus.state = "saved";
     saveStatus.message = "已保存 ✓";
 
@@ -488,10 +597,11 @@ export function updateCharCount(text: string): void {
  * 只负责"有未保存改动"这个布尔事实，tab 的小圆点靠它点亮。
  */
 export function markDirtyTick(): void {
-  if (!currentFile.path) return;
+  // 草稿（path === null）同样要置脏——否则新建后写正文永远不触发落盘。
+  // setTabDirty 需要 path，草稿没有，跳过即可。
   if (!currentFile.dirtyState) {
     currentFile.dirtyState = true;
-    setTabDirty(currentFile.path, true);
+    if (currentFile.path) setTabDirty(currentFile.path, true);
   }
 }
 
@@ -503,8 +613,13 @@ export function markDirtyTick(): void {
  * 只在"内容 == 磁盘内容"这种特殊情况下降级成不脏。
  */
 export function commitSerialized(content: string): void {
-  if (!currentFile.path) return;
+  // 草稿（path === null）也要记录内容和字数——否则新建后写正文
+  // 既不落盘、右下角字数也一直是 0。
   updateCharCount(content);
+  if (!currentFile.path) {
+    if (content !== currentFile.content) currentFile.dirty = content;
+    return;
+  }
   if (content !== currentFile.content) {
     currentFile.dirty = content;
   } else {
