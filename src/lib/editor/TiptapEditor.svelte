@@ -322,7 +322,7 @@
 
   :global(.cathaya-editor .ProseMirror) {
     min-height: 100%;
-    max-width: var(--editor-width, 600px);
+    max-width: var(--editor-width, 720px);
     margin: 0 auto;
   }
 
@@ -334,7 +334,7 @@
   /* 文档内默认标题行：与 ProseMirror h1 同排版（2em/700/-0.02em），
    * 和正文同一栏宽居中；点击把光标送到正文开头。 */
   .doc-title-slot {
-    max-width: var(--editor-width, 600px);
+    max-width: var(--editor-width, 720px);
     margin: 0 auto;
   }
 

@@ -106,9 +106,9 @@
     { label: "大", value: "large", hint: "正文 18" },
   ];
   const lineWidthOptions: { label: string; value: number }[] = [
-    { label: "窄 560", value: 560 },
-    { label: "中 600", value: 600 },
-    { label: "宽 720", value: 720 },
+    { label: "窄 600", value: 600 },
+    { label: "中 720", value: 720 },
+    { label: "宽 900", value: 900 },
   ];
 
   function handleKeydown(e: KeyboardEvent) {
@@ -203,7 +203,7 @@
           <div class="seg-row">
             <div class="row-text">
               <span class="row-label">正文行宽</span>
-              <span class="row-desc">一行的最大宽度。中号 600px 约 37 个汉字，是中文长文最舒服的区间；看表格和代码可以调宽。</span>
+              <span class="row-desc">一行的最大宽度。默认 720px（和 Notion 一致）。看表格和代码可以调宽。</span>
             </div>
             <div class="seg" role="group" aria-label="正文行宽">
               {#each lineWidthOptions as o (o.value)}
