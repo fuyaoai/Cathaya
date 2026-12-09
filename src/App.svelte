@@ -127,6 +127,58 @@
 
   let contentMenu = $state<{ x: number; y: number } | null>(null);
 
+  // 「新建」的位置选择（2026-12-09 作者要求）：
+  // 正在看某个文件夹里的文件时，点顶部 ＋ 会问「在默认位置还是在这个文件夹」；
+  // 其余情况（首页、默认目录里的文件）直接建在默认位置，不打扰。
+  let newFileMenu = $state<{
+    x: number;
+    y: number;
+    ctxDir: string;
+    ctxName: string;
+  } | null>(null);
+
+  /** 当前文件所在的目录；和默认保存位置相同、或没有当前文件时返回 null */
+  function newFileContextDir(): { dir: string; name: string } | null {
+    const path = currentFile.path;
+    if (!path) return null;
+    const slash = path.lastIndexOf("/");
+    if (slash <= 0) return null;
+    const dir = path.slice(0, slash);
+    if (dir === settings.defaultSaveDir) return null;
+    return { dir, name: dir.slice(dir.lastIndexOf("/") + 1) || dir };
+  }
+
+  function openNewFileMenu(e: MouseEvent) {
+    const ctx = newFileContextDir();
+    if (!ctx) {
+      void createAndOpenNewFile();
+      return;
+    }
+    newFileMenu = { x: e.clientX, y: e.clientY, ctxDir: ctx.dir, ctxName: ctx.name };
+  }
+
+  let newFileMenuItems = $derived<MenuItem[]>(
+    newFileMenu
+      ? [
+          {
+            label: "在默认位置新建",
+            onClick: () => {
+              newFileMenu = null;
+              void createAndOpenNewFile();
+            },
+          },
+          {
+            label: `在「${newFileMenu.ctxName}」新建`,
+            onClick: () => {
+              const dir = newFileMenu?.ctxDir;
+              newFileMenu = null;
+              void createAndOpenNewFile(dir);
+            },
+          },
+        ]
+      : [],
+  );
+
   // 页面内搜索只在 Markdown 编辑器里有效：HTML 走 iframe、PDF 走内嵌查看器，
   // 都不是我们能挂 ProseMirror Decoration 的地方（它们各自有原生查找）。
   let canFindInDoc = $derived(!!activeTab?.path && !isHtmlFile && !isPdfFile);
@@ -239,7 +291,20 @@
       commandPaletteVisible ||
       exportFlow.visible,
     toggleSidebar,
-    newFile: () => void createAndOpenNewFile(),
+    newFile: () => {
+      // ⌘N 没有鼠标坐标：有上下文文件夹时弹在右上角 ＋ 按钮下方
+      const ctx = newFileContextDir();
+      if (!ctx) {
+        void createAndOpenNewFile();
+        return;
+      }
+      newFileMenu = {
+        x: Math.max(8, window.innerWidth - 240),
+        y: 56,
+        ctxDir: ctx.dir,
+        ctxName: ctx.name,
+      };
+    },
     pickOpenFile: () => void openPickedFile(),
     pickOpenFolder: () => void pickAndAddFolder(),
     save: () => void saveFile(),
@@ -368,7 +433,7 @@
     </button>
     <button
       class="icon-btn"
-      onclick={() => void createAndOpenNewFile()}
+      onclick={openNewFileMenu}
       title="⌘N 新建 Markdown 文件"
       aria-label="新建"
     >
@@ -571,6 +636,14 @@
     y={contentMenu.y}
     items={contentMenuItems}
     onClose={() => (contentMenu = null)}
+  />
+{/if}
+{#if newFileMenu}
+  <ContextMenu
+    x={newFileMenu.x}
+    y={newFileMenu.y}
+    items={newFileMenuItems}
+    onClose={() => (newFileMenu = null)}
   />
 {/if}
 <ToastHost />

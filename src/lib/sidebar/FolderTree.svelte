@@ -98,6 +98,13 @@
 
   async function startCreate(parent: string, type: "file" | "dir") {
     if (!sidebar.expanded.has(parent)) await toggleExpanded(parent);
+    // 新建文件走和顶部 ＋ 完全一样的路径：开一个内存草稿，光标落在标题上，
+    // 写了才落盘。区别只是 pendingDir 指向这个文件夹。
+    // （原来是先在侧栏弹一个输入框要名字，确定后还要等文件创建+打开，中间会闪一下。）
+    if (type === "file") {
+      newTab(null, { pendingDir: parent });
+      return;
+    }
     creating = { parent, type };
   }
 
