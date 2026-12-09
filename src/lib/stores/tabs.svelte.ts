@@ -16,6 +16,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { settings } from "./settings.svelte";
 import { flushRecentOrder } from "./sidebar.svelte";
+import { showToast } from "./toast.svelte";
 
 export type Tab = {
   id: string; // 唯一 ID
@@ -450,16 +451,33 @@ export async function initTabs(): Promise<void> {
   try {
     const saved = await invoke<PersistedTabs | null>("load_state", { key: "tabs" });
     if (saved?.tabs?.length) {
-      tabs.list = saved.tabs.map((t) => ({
-        id: t.id,
-        path: t.path,
-        title: t.path.split("/").pop() || t.path,
-        dirty: false,
-      }));
-      tabs.activeId = tabs.list.some((t) => t.id === saved.activeId)
-        ? saved.activeId
-        : tabs.list[0].id;
-      restored = true;
+      // 过滤掉磁盘上已经没有的文件。
+      // 以前是无条件按 path 打开：文件被移走/删掉之后，每次启动都会去开它，
+      // 控制台抛 "Failed to watch ...: No path was found."，用户只看到一句
+      // 莫名其妙的报错（2026-12-09 作者打开桌面上的 PDF 实测到）。
+      const alive = await Promise.all(
+        saved.tabs.map(async (t) => ({
+          ...t,
+          ok: await invoke<boolean>("file_exists", { path: t.path }).catch(() => true),
+        })),
+      );
+      const usable = alive.filter((t) => t.ok);
+      const dropped = alive.length - usable.length;
+      if (dropped > 0) {
+        showToast(`${dropped} 个上次打开的文件已不存在，已从标签栏移除`);
+      }
+      if (usable.length > 0) {
+        tabs.list = usable.map((t) => ({
+          id: t.id,
+          path: t.path,
+          title: t.path.split("/").pop() || t.path,
+          dirty: false,
+        }));
+        tabs.activeId = tabs.list.some((t) => t.id === saved.activeId)
+          ? saved.activeId
+          : tabs.list[0].id;
+        restored = true;
+      }
     }
   } catch (e) {
     console.warn("Failed to restore tabs:", e);
