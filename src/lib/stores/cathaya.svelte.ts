@@ -54,6 +54,16 @@ export const currentFile = $state<{
   draftTitle: "",
 });
 
+/**
+ * 当前标签指向的文件已经不在磁盘上了。
+ *
+ * 以前这种情况会继续往下读：read_file 报错、PDF 走 asset:// 白屏，
+ * 或者更糟——读到一段二进制当文本渲染成乱码，再配一个红色 toast。
+ * 现在直接停下，内容区只显示一行灰字（学 WPS 的做法），
+ * 用户切走时把这个文件从「最近」里清掉。
+ */
+export const missingFile = $state<{ path: string | null }>({ path: null });
+
 // 保存状态
 export const saveStatus = $state<{
   state: "idle" | "saving" | "saved" | "error";
@@ -130,6 +140,7 @@ export function initFileSync(): void {
 
     if (!tab) {
       // 没有标签
+      missingFile.path = null;
       currentFile.path = null;
       currentFile.pendingDir = null;
       currentFile.draftTitle = "";
@@ -147,6 +158,7 @@ export function initFileSync(): void {
       void loadFile(tab.path, gen);
     } else {
       // 草稿标签：还没落盘，但记着该存进哪个目录
+      missingFile.path = null;
       currentFile.path = null;
       currentFile.pendingDir = tab.pendingDir ?? null;
       currentFile.draftTitle = "";
@@ -190,6 +202,21 @@ function isBinaryViewerPath(path: string): boolean {
 }
 
 async function loadFile(path: string, gen: number): Promise<void> {
+  // 先确认文件还在。不在就什么都不读——不读就不会有乱码/白屏，
+  // 内容区由 App 渲染一行灰字。
+  const alive = await invoke<boolean>("file_exists", { path }).catch(() => true);
+  if (gen !== loadGeneration) return;
+  if (!alive) {
+    missingFile.path = path;
+    currentFile.path = path;
+    currentFile.content = "";
+    currentFile.dirty = null;
+    currentFile.dirtyState = false;
+    charCount.chars = 0;
+    charCount.words = 0;
+    return;
+  }
+  missingFile.path = null;
   // 注意：这个函数的前半段是在 initFileSync 的 $effect 里同步执行的，
   // 所以这里【绝不读、绝不写任何响应式状态】（尤其 sidebar.recent）——
   // 否则该状态会被注册成 effect 依赖，之后每次文件操作都会重跑这个 effect，
@@ -200,14 +227,6 @@ async function loadFile(path: string, gen: number): Promise<void> {
   // 渲染交给 PdfViewer（asset:// 协议由 webview 自己解析）。
   if (isBinaryViewerPath(path)) {
     if (gen !== loadGeneration) return;
-    // 先确认文件还在：不存在的话 PDF 视图会白屏，用户不知道发生了什么
-    const alive = await invoke<boolean>("file_exists", { path }).catch(() => true);
-    if (gen !== loadGeneration) return;
-    if (!alive) {
-      saveStatus.state = "error";
-      saveStatus.message = "文件不存在或已被移动";
-      return;
-    }
     // ⚠️ 这段写入全部发生在本 effect 的同步跟踪段内：
     // addToRecent 会**先读后写** sidebar.recent，不包 untrack 的话 recent
     // 就成了本 effect 的依赖，而写入的 openedAt = Date.now() 每次都是新值，
