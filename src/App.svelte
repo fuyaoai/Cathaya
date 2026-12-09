@@ -52,6 +52,12 @@
     LARGE_DOC_THRESHOLD,
   } from "./lib/stores/cathaya.svelte";
   import { sidebar, toggleSidebar, revealInFinder, removeFromRecent } from "./lib/stores/sidebar.svelte";
+  import { activeEditor } from "./lib/editor/activeEditor.svelte";
+  import {
+    longestParagraphChars,
+    autoSplitLongParagraphs,
+    MAX_PARA_CHARS,
+  } from "./lib/editor/autoSplit";
   import {
     tabs,
     getActiveTab,
@@ -409,6 +415,20 @@
     currentFile.path !== null && currentFile.content.length > LARGE_DOC_THRESHOLD,
   );
   let largeDocNotice = $state(true);
+
+  // 最长段落有多少字。超过阈值说明这个文档「没分段」——
+  // 那种情况下浏览器要给一个巨型文本节点做换行计算，打字会明显变慢，
+  // 提示条要换成对应的说法（并给一个一键分段）。
+  let longestPara = $derived(longestParagraphChars(currentFile.content));
+  let needsSplit = $derived(longestPara > MAX_PARA_CHARS);
+
+  function handleAutoSplit() {
+    const ed = activeEditor.editor;
+    if (!ed) return;
+    const added = autoSplitLongParagraphs(ed);
+    showToast(added > 0 ? `已按句号拆成 ${added + 1} 段` : "没有可拆分的长段落");
+    largeDocNotice = false;
+  }
   // 换文件时重新显示提示（新文件可能也是大文档）
   $effect(() => {
     void currentFile.path;
@@ -539,12 +559,28 @@
 
       {#if isLargeDoc && largeDocNotice}
         <div class="large-doc-bar" role="status" transition:slide={{ duration: 150 }}>
-          <span class="bar-msg">大文档模式：已关闭代码高亮与排版优化，保证编辑流畅</span>
-          <div class="bar-actions">
-            <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
-              知道了
-            </button>
-          </div>
+          {#if needsSplit}
+            <span class="bar-msg">
+              这个文档有一段 {longestPara.toLocaleString()} 字没分段，滚动和输入会变慢
+            </span>
+            <div class="bar-actions">
+              <button class="bar-btn primary" onclick={handleAutoSplit}>
+                按句号自动分段
+              </button>
+              <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
+                不用
+              </button>
+            </div>
+          {:else}
+            <span class="bar-msg">
+              大文档（{Math.round(currentFile.content.length / 1000)} 千字）：已关闭代码着色，保证输入不卡
+            </span>
+            <div class="bar-actions">
+              <button class="bar-btn" onclick={() => (largeDocNotice = false)}>
+                知道了
+              </button>
+            </div>
+          {/if}
         </div>
       {/if}
 

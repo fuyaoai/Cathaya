@@ -316,6 +316,7 @@
   bind:this={element}
   class="cathaya-editor scrollbar-auto-hide"
   class:has-doc-title={showTitleRow}
+  class:large-doc={editorLargeDoc}
   use:autoHideScrollbar
   style={editorStyle}
 >
@@ -357,6 +358,17 @@
     min-height: 100%;
     max-width: var(--editor-width, 720px);
     margin: 0 auto;
+  }
+
+  /* 大文档：让浏览器跳过屏幕外块的布局与绘制。
+     content-visibility: auto 是唯一一个「不改变文档结构、不打断编辑」的
+     虚拟化手段——ProseMirror 自己不做虚拟滚动，而自己实现会跟选区、
+     撤销栈、输入法打架。
+     contain-intrinsic-size 给一个估算高度，否则未渲染的块高度算 0，
+     滚动条会在滚动过程中不停跳动。 */
+  :global(.cathaya-editor.large-doc .ProseMirror > *) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 6em;
   }
 
   /* 有默认标题行时给正文让出标题的高度，短文档不再多出一条滚动量 */
