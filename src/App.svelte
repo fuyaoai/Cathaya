@@ -368,7 +368,7 @@
     </button>
     <button
       class="icon-btn"
-      onclick={createAndOpenNewFile}
+      onclick={() => void createAndOpenNewFile()}
       title="⌘N 新建 Markdown 文件"
       aria-label="新建"
     >
@@ -465,7 +465,7 @@
       {/if}
 
       <section class="cathaya-content">
-      {#if activeTab && activeTab.path}
+      {#if activeTab && (activeTab.path || activeTab.pendingDir)}
         {#if isPdfFile}
           <PdfViewer />
         {:else if isHtmlFile}
@@ -473,8 +473,8 @@
         {:else}
           <TiptapEditor />
         {/if}
-      {:else if activeTab && !activeTab.path}
-        <!-- 空白标签 -->
+      {:else if activeTab}
+        <!-- 真正的空白标签（没有 path 也没有 pendingDir）：欢迎页 -->
         <div class="welcome">
           <div class="welcome-inner">
             <div class="welcome-brand">
@@ -484,7 +484,7 @@
             <p class="welcome-tagline">极简 Markdown 阅读编辑器</p>
             <p class="welcome-hint">像 Preview.app 看 PDF 那样看 .md</p>
             <div class="welcome-actions">
-              <button class="welcome-btn primary" onclick={createAndOpenNewFile}>
+              <button class="welcome-btn primary" onclick={() => void createAndOpenNewFile()}>
                 新建 Markdown 文件
               </button>
               <button class="welcome-btn secondary" onclick={showQuickOpen}>

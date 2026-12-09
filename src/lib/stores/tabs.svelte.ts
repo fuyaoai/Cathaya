@@ -19,9 +19,16 @@ import { flushRecentOrder } from "./sidebar.svelte";
 
 export type Tab = {
   id: string; // 唯一 ID
-  path: string | null; // null = 空白标签
+  path: string | null; // null = 还没落盘的草稿
   title: string; // 文件名或"未命名"
   dirty: boolean; // 有未保存改动
+  /**
+   * 草稿第一次落盘要存进哪个目录。
+   *
+   * 新建不再一上来就在磁盘上建「未命名 3.md」（那会留一堆垃圾文件），
+   * 而是先开一个内存草稿；用户真的敲了字，才按这个目录落盘。
+   */
+  pendingDir?: string;
 };
 
 /**
@@ -163,7 +170,10 @@ async function switchSingleTabTo(path: string): Promise<string> {
  * 命令面板、两个「在新标签页打开」菜单项），漏一个就会在单文件模式下
  * 冒出第二个标签。启动时那次调用（列表为空）不受影响。
  */
-export function newTab(path: string | null = null): string {
+export function newTab(
+  path: string | null = null,
+  opts: { pendingDir?: string } = {},
+): string {
   if (!settings.useTabs && tabs.list.length > 0) {
     const current = getActiveTab() ?? tabs.list[0];
     tabs.activeId = current.id;
@@ -176,10 +186,23 @@ export function newTab(path: string | null = null): string {
     path,
     title: name,
     dirty: false,
+    pendingDir: opts.pendingDir,
   };
   tabs.list = [...tabs.list, tab];
   tabs.activeId = tab.id;
   return tab.id;
+}
+
+/**
+ * 草稿落盘成功后调用：把标签从「草稿」改成「正式文件」。
+ * pendingDir 清掉，之后走正常的按 path 保存。
+ */
+export function setTabPath(id: string, path: string, title: string): void {
+  const t = tabs.list.find((x) => x.id === id);
+  if (!t) return;
+  t.path = path;
+  t.title = title;
+  t.pendingDir = undefined;
 }
 
 /**

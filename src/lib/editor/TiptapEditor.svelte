@@ -14,6 +14,7 @@
   import { editorToMarkdown, markdownToEditor } from "./markdown";
   import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
   import { setActiveEditor } from "./activeEditor.svelte";
+  import { getActiveTab } from "../stores/tabs.svelte";
   import {
     currentFile,
     saveFile,
@@ -65,10 +66,11 @@
       element,
       extensions: createExtensions({ largeDoc: large }),
       content: "",
-      autofocus: "end",
+      // 草稿（新建）不抢焦点：焦点该落在标题行上，让用户先写标题。
+      // 打开已有文件才把光标放到正文末尾。
+      autofocus: currentFile.path ? "end" : false,
       onUpdate: () => {
         if (suppressUpdate) return;
-        if (!currentFile.path) return;
         // 每键只做 O(1) 置脏 + 重置两个防抖定时器（序列化 300ms / 保存 1.5s）。
         // 不再每次 keystroke 全量序列化——大文档掉帧的根源（PRD 隐患 2）。
         markDirtyTick();
@@ -89,86 +91,127 @@
       `--editor-width: ${settings.editorLineWidth}px;`,
   );
 
-  // 文档内默认标题行（2026-11-02 作者要求）：正文不以 H1 开头时，
-  // 内容区第一行显示文档标题（front matter 的 title 字段 → 文件名去扩展名）。
-  // 正文自带 # 标题时不显示，避免重复。点击可改名（改的是文件名，纯展示不写入正文）。
-  const docTitle = $derived.by(() => {
-    if (!currentFile.path) return null; // 空白标签不显示
-    const fallback = stripExtension(baseName(currentFile.path));
-    return resolveDocTitle(currentFile.content, fallback);
+  // ===== 文档标题行（2026-12-09 重做：变成可编辑的正文第一行）=====
+  //
+  // 以前标题是个 <button>，点一下才变成 <input>——作者的原话是
+  // 「标题是标题，正文是正文」。现在它是 contenteditable 的 h1，
+  // 光标直接点进去就能改，视觉上和正文连成一片（同一套字号/行高/左右边距）。
+  //
+  // 三种状态：
+  //   · 草稿（还没落盘）：显示灰色日期占位，光标默认在这里
+  //   · 已落盘、正文没有 H1：显示文件名，改了即重命名
+  //   · 已落盘、正文自带 # 标题：不显示这一行（避免和正文 H1 重复）
+
+  const isDraft = $derived(!currentFile.path);
+
+  const showTitleRow = $derived.by(() => {
+    if (isDraft) return true;
+    const fallback = stripExtension(baseName(currentFile.path!));
+    return resolveDocTitle(currentFile.content, fallback) !== null;
   });
 
-  // ===== 标题行点击改名 =====
-  let titleRenaming = $state(false);
-  let titleDraft = $state("");
+  /** 标题的真实文本：草稿用用户敲的，已落盘用文件名 */
+  const titleText = $derived(
+    currentFile.path ? stripExtension(baseName(currentFile.path)) : currentFile.draftTitle,
+  );
+
+  function todayLabel(): string {
+    const d = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${d.getFullYear()}-${mm}-${dd}`;
+  }
+
+  const titlePlaceholder = $derived(isDraft ? todayLabel() : "");
+
+  let titleEl = $state<HTMLElement | null>(null);
+  let titleTimer: ReturnType<typeof setTimeout> | null = null;
   let titleError = $state<string | null>(null);
-  let titleInputEl = $state<HTMLInputElement | null>(null);
-  // Enter 提交后输入框卸载会补发一次 blur，用它保证只走一次
-  let titleSettled = false;
+  let lastTitleKey = "";
 
-  function startTitleRename() {
-    if (!currentFile.path) return;
-    titleDraft = stripExtension(baseName(currentFile.path));
+  /**
+   * 切换文件时把标题内容灌进 DOM。
+   *
+   * 刻意**不用** `>{titleText}</h1>` 绑定：那样每次 titleText 变都会重建
+   * 文本节点，用户正在打字时光标会被弹到开头。只在「换文件」这个时机灌一次。
+   */
+  $effect(() => {
+    const el = titleEl; // 读一下，元素从 null 变成实例时这个 effect 会重跑
+    const key = currentFile.path ?? "__draft__";
+    // 注意顺序：先确认元素在，再记 lastTitleKey。
+    // 反过来的话，第一轮（元素还没挂载）就把 key 记下了，
+    // 元素挂载时会被「key 没变」挡在门外，focus 永远不执行。
+    if (!el) return;
+    if (key === lastTitleKey) return;
+    lastTitleKey = key;
+    el.innerText = titleText;
+    // 新建草稿：光标直接落在标题上，符合「新建后先写标题」的直觉。
+    // 用 rAF 而不是微任务——微任务跑的时候元素可能还没完成布局，focus 会静默失败。
+    if (key === "__draft__") {
+      requestAnimationFrame(() => el.focus());
+    }
+  });
+
+  function onTitleInput() {
+    if (!titleEl) return;
+    const text = titleEl.innerText.replace(/\n+/g, " ").trim();
     titleError = null;
-    titleSettled = false;
-    titleRenaming = true;
+    if (!currentFile.path) {
+      // 草稿：先记进 store，落盘时拿它当文件名；标签标题也跟着变
+      currentFile.draftTitle = text;
+      const tab = getActiveTab();
+      if (tab) tab.title = text || "未命名";
+    }
+    if (titleTimer) clearTimeout(titleTimer);
+    titleTimer = setTimeout(() => void commitTitle(), 700);
   }
 
-  function cancelTitleRename() {
-    titleSettled = true;
-    titleRenaming = false;
-    titleError = null;
+  function onTitlePaste(e: ClipboardEvent) {
+    // 标题只能是一行纯文本：粘贴带格式的内容会把 h1 弄成一堆 span
+    e.preventDefault();
+    const text = (e.clipboardData?.getData("text/plain") ?? "").replace(/\n+/g, " ");
+    document.execCommand("insertText", false, text);
   }
 
-  async function commitTitleRename() {
-    if (titleSettled || !titleRenaming) return;
-    const path = currentFile.path;
-    if (!path) {
-      cancelTitleRename();
+  function onTitleKeydown(e: KeyboardEvent) {
+    e.stopPropagation(); // 别让 ⌘W / ⌘T 之类在标题里穿透
+    if (e.key === "Enter") {
+      // Enter 不换行，直接跳进正文第一行（Notion 的行为）
+      e.preventDefault();
+      void commitTitle();
+      editor?.commands.focus("start");
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (titleEl) titleEl.innerText = titleText;
+      titleEl?.blur();
+    }
+  }
+
+  async function commitTitle() {
+    if (titleTimer) {
+      clearTimeout(titleTimer);
+      titleTimer = null;
+    }
+    const text = (titleEl?.innerText ?? "").replace(/\n+/g, " ").trim();
+    if (!currentFile.path) {
+      currentFile.draftTitle = text;
       return;
     }
-    const base = baseName(path);
-    const oldStem = stripExtension(base);
-    const v = titleDraft.trim();
-    if (!v || v === oldStem) {
-      cancelTitleRename();
-      return; // 空 / 没改 → 取消
-    }
-    const newPath = composeRenamePath(path, v);
+    const path = currentFile.path;
+    const oldStem = stripExtension(baseName(path));
+    if (!text || text === oldStem) return;
+    const newPath = composeRenamePath(path, text);
     if (!newPath) {
       titleError = "标题里不能有 / 或 :";
-      return; // 就地改错，不退出编辑
+      if (titleEl) titleEl.innerText = oldStem;
+      return;
     }
-    titleSettled = true;
-    titleRenaming = false;
     // 改名前先把未保存内容落盘：改名后 tab.path 指向新路径，
     // initFileSync 会从磁盘重新加载——不先存的话防抖窗口里的几键会丢。
     await saveFile();
-    // doRename 的第二个参数是**文件名**（内部会自己拼父目录），传完整路径会重复拼接
+    // doRename 的第二个参数是**文件名**（内部自己拼父目录），传完整路径会重复拼接
     const newBase = newPath.slice(newPath.lastIndexOf("/") + 1);
     await doRename(path, newBase);
-    // tab.path 已被 doRename→renameTabTitle 更新，initFileSync 会自动
-    // 重新加载（内容相同）并把文件监听挪到新路径，这里无需再动 currentFile。
-  }
-
-  // 输入框挂载后自动聚焦并全选（改名从「选中整个标题」开始，和访达一致）
-  $effect(() => {
-    if (titleRenaming && titleInputEl) {
-      titleInputEl.focus();
-      titleInputEl.select();
-    }
-  });
-
-  function titleKeydown(e: KeyboardEvent) {
-    // 别让 ⌘W / ⌘T 之类的全局快捷键在改名输入时穿透
-    e.stopPropagation();
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void commitTitleRename();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      cancelTitleRename();
-    }
   }
 
   onMount(() => {
@@ -272,36 +315,26 @@
 <div
   bind:this={element}
   class="cathaya-editor scrollbar-auto-hide"
-  class:has-doc-title={!!docTitle}
+  class:has-doc-title={showTitleRow}
   use:autoHideScrollbar
   style={editorStyle}
 >
-  {#if docTitle}
+  {#if showTitleRow}
     <div class="doc-title-slot">
-      {#if titleRenaming}
-        <div class="doc-title-edit">
-          <input
-            bind:this={titleInputEl}
-            bind:value={titleDraft}
-            class="doc-title-input"
-            class:invalid={!!titleError}
-            aria-label="文档标题"
-            spellcheck="false"
-            autocomplete="off"
-            onkeydown={titleKeydown}
-            oninput={() => (titleError = null)}
-            onblur={() => void commitTitleRename()}
-          />
-          {#if titleError}
-            <div class="doc-title-error" role="alert">{titleError}</div>
-          {/if}
-        </div>
-      {:else}
-        <button
-          class="doc-title"
-          title="点击修改标题"
-          onclick={startTitleRename}
-        >{docTitle}</button>
+      <h1
+        class="doc-title"
+        contenteditable="true"
+        aria-label="文档标题"
+        spellcheck="false"
+        data-placeholder={titlePlaceholder}
+        bind:this={titleEl}
+        oninput={onTitleInput}
+        onkeydown={onTitleKeydown}
+        onpaste={onTitlePaste}
+        onblur={() => void commitTitle()}
+      ></h1>
+      {#if titleError}
+        <div class="doc-title-error" role="alert">{titleError}</div>
       {/if}
     </div>
   {/if}
@@ -331,8 +364,9 @@
     min-height: calc(100% - 3rem);
   }
 
-  /* 文档内默认标题行：与 ProseMirror h1 同排版（2em/700/-0.02em），
-   * 和正文同一栏宽居中；点击把光标送到正文开头。 */
+  /* 文档标题行：和正文的 h1 用同一套排版，看起来就是正文的第一行。
+     它不在 ProseMirror 里（是 contenteditable 的 h1），所以字号/行高/
+     字间距必须和 global.css 的 .ProseMirror h1 手动对齐，改一处要改两处。 */
   .doc-title-slot {
     max-width: var(--editor-width, 720px);
     margin: 0 auto;
@@ -341,45 +375,30 @@
   .doc-title {
     display: block;
     width: 100%;
-    text-align: left;
-    font-size: 2em;
+    font-size: 1.875em;
     font-weight: 700;
-    line-height: 1.25;
+    line-height: 1.2;
     letter-spacing: -0.02em;
-    margin: 0 0 0.45em;
+    /* 下边距 0.35em：和正文的 padding-top 3px 叠起来约 10px，
+       既不像两块东西，也不至于贴在一起 */
+    margin: 0 0 0.35em;
     padding: 0;
     color: var(--cathaya-fg);
     background: none;
     border: none;
-    border-radius: 6px;
-    font-family: inherit;
-    cursor: text;
-    transition: background-color var(--cathaya-motion-fast) ease;
-  }
-
-  /* hover 给一层极轻底色，暗示可点（点击进入改名） */
-  .doc-title:hover {
-    background: var(--cathaya-hover);
-  }
-
-  .doc-title-input {
-    display: block;
-    width: 100%;
-    font-size: 2em;
-    font-weight: 700;
-    line-height: 1.25;
-    letter-spacing: -0.02em;
-    color: var(--cathaya-fg);
-    background: var(--cathaya-bg);
-    border: 1px solid var(--cathaya-accent);
-    border-radius: 6px;
-    padding: 0 0.25em;
     outline: none;
     font-family: inherit;
+    cursor: text;
+    word-break: break-word;
+    white-space: pre-wrap;
   }
 
-  .doc-title-input.invalid {
-    border-color: var(--cathaya-danger);
+  /* 空标题显示灰色日期占位（草稿状态）。contenteditable 空元素没有子节点，
+     :empty 成立，::before 能画出来。用户一敲字占位就消失。 */
+  .doc-title:empty::before {
+    content: attr(data-placeholder);
+    color: var(--cathaya-faint);
+    pointer-events: none;
   }
 
   .doc-title-error {

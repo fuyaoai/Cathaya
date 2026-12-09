@@ -6,10 +6,10 @@
 // 而不是报错说"你得先去设置里配一下"。
 import { open } from "@tauri-apps/plugin-dialog";
 
-import { baseName, createNewFile, listDir } from "./stores/sidebar.svelte";
+import { baseName, listDir } from "./stores/sidebar.svelte";
 import { settings, setSetting } from "./stores/settings.svelte";
 import { showToast } from "./stores/toast.svelte";
-import { openFileInTab } from "./stores/tabs.svelte";
+import { newTab } from "./stores/tabs.svelte";
 import { pickAndAddFolder } from "./dialogs";
 
 /**
@@ -39,30 +39,34 @@ export async function freeUntitledName(
   return `未命名 ${Date.now()}.md`;
 }
 
-/** ⌘N / 顶栏 ＋ / 欢迎页主按钮的共同入口。 */
-export async function createAndOpenNewFile(): Promise<void> {
-  let dir = settings.defaultSaveDir;
+/**
+ * 新建文档（⌘N / 顶栏 ＋ / 欢迎页主按钮）。
+ *
+ * 2026-12-09 改：**不再一上来就在磁盘上建「未命名 3.md」**。
+ * 那会在用户点几次新建、又都没写东西之后，留下一堆空文件，
+ * 而且删掉一个下次又复用同一个编号，看着像"我只建了一次怎么编号在跳"。
+ *
+ * 现在的模型：先开一个内存草稿（tab.path === null，记着 pendingDir），
+ * 用户真的敲了字，cathaya store 的 saveFile 才把它落盘（文件名用当天日期）。
+ *
+ * @param dir 指定落盘目录；不传就用 settings.defaultSaveDir
+ */
+export async function createAndOpenNewFile(dir?: string): Promise<void> {
+  let target = dir ?? settings.defaultSaveDir;
 
-  if (!dir) {
+  if (!target) {
     const picked = await open({
       directory: true,
       multiple: false,
       title: "选择新建文件的默认存储位置",
     });
     if (typeof picked !== "string") return; // 用户取消，什么都不做
-    dir = picked;
-    setSetting("defaultSaveDir", dir);
-    showToast(`默认存储位置已设为「${baseName(dir)}」，以后新建直接存这里`);
+    target = picked;
+    setSetting("defaultSaveDir", target);
+    showToast(`默认存储位置已设为「${baseName(target)}」，以后新建直接存这里`);
   }
 
-  try {
-    const path = await createNewFile(dir, await freeUntitledName(dir));
-    await openFileInTab(path);
-  } catch (e) {
-    // 最常见的原因是默认目录被删/改名了。提示里点明这一点，
-    // 否则用户只会看到一句"新建失败"不知道该去哪改。
-    showToast(`新建失败：${e}。可在设置里改默认存储位置`);
-  }
+  newTab(null, { pendingDir: target });
 }
 
 /** 欢迎页「添加文件夹到侧边栏」：选中后给一句确认。 */
