@@ -42,8 +42,12 @@ body,
 }
 
 body {
+  /* 字体栈对齐 Notion（react-notion-x 的 --notion-font）。
+     关键差别：原来显式写 "SF Pro Text"，会固定在小字号变体上；
+     改成 system-ui 优先，系统会按字号自动挑 —— 标题用 SF Pro Display
+     （字形更紧凑、视觉更"黑"），正文用 Text。这就是「Notion 标题看着更粗」的来源。 */
   font-family:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   font-size: var(--cathaya-fs-15);
   line-height: 1.6;
@@ -264,7 +268,7 @@ input[type="checkbox"] {
 
 .ProseMirror h1 {
   font-size: 1.875em;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
   margin: 1.08em 0 0.1em;
   letter-spacing: -0.02em;
@@ -298,17 +302,30 @@ input[type="checkbox"] {
   margin: 0.6em 0;
 }
 
+/* 列表项间距：Notion 是 .notion-list li { padding: 6px 0 }，相邻项之间 12px。
+   比正文段落的 6px 松——因为列表项带序号，太挤会糊成一片。
+   间距由 li 承担，li 内部的 p 必须清零，否则会叠加成 6+3=9px。 */
 .ProseMirror li {
   margin: 0;
+  padding: 6px 0;
   line-height: 1.5;
 }
 
-/* 列表项内部的段落不要额外间距——否则一个多段列表项会散开成三块 */
 .ProseMirror li > p {
   margin: 0;
   padding: 0;
   line-height: 1.5;
 }
+
+/* 嵌套有序列表的编号：1 → a → i（Markdown 的通用约定，也是 Notion 的默认）
+   原来三层都是 decimal，所以「下午计划」下面的子项显示成 1. 2. 而不是 a. b. */
+.ProseMirror ol { list-style-type: decimal; }
+.ProseMirror ol ol { list-style-type: lower-alpha; }
+.ProseMirror ol ol ol { list-style-type: lower-roman; }
+
+.ProseMirror ul { list-style-type: disc; }
+.ProseMirror ul ul { list-style-type: circle; }
+.ProseMirror ul ul ul { list-style-type: square; }
 
 .ProseMirror blockquote {
   border-left: 3px solid var(--cathaya-accent);
