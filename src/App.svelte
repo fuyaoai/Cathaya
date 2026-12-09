@@ -48,9 +48,10 @@
     keepLocalAndOverwriteDisk,
     externalChangeNotice,
     initFileSync,
+    missingFile,
     LARGE_DOC_THRESHOLD,
   } from "./lib/stores/cathaya.svelte";
-  import { sidebar, toggleSidebar, revealInFinder } from "./lib/stores/sidebar.svelte";
+  import { sidebar, toggleSidebar, revealInFinder, removeFromRecent } from "./lib/stores/sidebar.svelte";
   import {
     tabs,
     getActiveTab,
@@ -156,6 +157,24 @@
     }
     newFileMenu = { x: e.clientX, y: e.clientY, ctxDir: ctx.dir, ctxName: ctx.name };
   }
+
+  /**
+   * 失效文件：用户从它切走之后，自动从「最近」里清掉、并关掉那个标签。
+   *
+   * 学 WPS 的做法——不在打开的那一刻弹错，也不让用户手动去删；
+   * 他自己切走就说明对这个文件没兴趣了，这时候清理最不打扰。
+   */
+  let lastMissingPath: string | null = null;
+  $effect(() => {
+    const cur = missingFile.path;
+    const prev = lastMissingPath;
+    lastMissingPath = cur;
+    if (prev && cur !== prev) {
+      removeFromRecent(prev);
+      const stale = tabs.list.find((t) => t.path === prev);
+      if (stale && stale.id !== tabs.activeId) void closeTab(stale.id, { flush: false });
+    }
+  });
 
   let newFileMenuItems = $derived<MenuItem[]>(
     newFileMenu
@@ -530,7 +549,13 @@
       {/if}
 
       <section class="cathaya-content">
-      {#if activeTab && (activeTab.path || activeTab.pendingDir)}
+      {#if missingFile.path}
+        <!-- 文件已经被移走/删掉：只留一行灰字，不读内容、不弹红条。
+             切走标签时会自动从「最近」里清掉（见下面的 $effect）。 -->
+        <div class="file-missing" role="status">
+          这个文件已经不在了，可能被移动或删除
+        </div>
+      {:else if activeTab && (activeTab.path || activeTab.pendingDir)}
         {#if isPdfFile}
           <PdfViewer />
         {:else if isHtmlFile}
@@ -649,6 +674,15 @@
 <ToastHost />
 
 <style>
+  /* 文件不存在：一行灰字，不要红条、不要图标、不要按钮。
+     作者原话「就一行灰色字提醒就可以了，不用搞得好像很严重」。 */
+  .file-missing {
+    padding: 2rem 4rem;
+    color: var(--cathaya-faint);
+    font-size: var(--cathaya-fs-14);
+    user-select: none;
+  }
+
   .cathaya-shell {
     display: flex;
     flex-direction: column;
