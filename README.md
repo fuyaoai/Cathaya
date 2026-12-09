@@ -140,6 +140,19 @@ cd src-tauri && cargo test --workspace   # Rust（含 CLI 契约测试）
 
 `--workspace` 不能省：`src-tauri` 是 workspace 根，底下还有两个 crate。不加这个参数，它们 71 个测试会静默不跑——CI 全绿但契约没人守。
 
+### 发版
+
+```bash
+scripts/release.sh patch      # 0.2.0 → 0.2.1（修 bug、改样式）
+scripts/release.sh minor      # 0.2.1 → 0.3.0（加功能）
+scripts/release.sh 0.5.0      # 指定版本
+```
+
+一条命令做完：同步四处版本号 → 提交 → 打 tag → 构建 → 打 dmg → 发 GitHub Release。
+
+**发之前必须先在 `CHANGELOG.md` 里写好那一节**——版本说明是给人看的，
+不该由脚本从 commit message 拼出来。脚本只负责把它搬进 Release notes。
+
 ## 状态
 
 **v0.1.0**（2026-12-08）——第一个带版本号的版本。改动见 [CHANGELOG.md](CHANGELOG.md)。
