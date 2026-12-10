@@ -118,6 +118,15 @@ body {
   --cathaya-muted: #6b6b6b;
   --cathaya-border: #e5e5e3;
   --cathaya-accent: #2e7d4f; /* 银杉绿 */
+  /* 图谱分组色：主色之外再给 7 个，按文件夹给节点上色。
+     都压过饱和度，跟银杉绿放在一起不打架。 */
+  --cathaya-pal-2: #b5793c;
+  --cathaya-pal-3: #4a8fa6;
+  --cathaya-pal-4: #97676f;
+  --cathaya-pal-5: #6b6aa8;
+  --cathaya-pal-6: #5f8f5a;
+  --cathaya-pal-7: #a8903f;
+  --cathaya-pal-8: #7b8290;
   /* 悬浮卡片（侧边栏）的底色。和 bg 只差一点点——
      整体要求是「一整块」，靠阴影和圆角区分层次，不靠明显色差。 */
   --cathaya-surface: #ffffff;
@@ -161,6 +170,13 @@ body {
   --cathaya-muted: #8a8a8a;
   --cathaya-border: #2e2e2e;
   --cathaya-accent: #5fb487;
+  --cathaya-pal-2: #d99a5c;
+  --cathaya-pal-3: #6fb3c9;
+  --cathaya-pal-4: #c98b94;
+  --cathaya-pal-5: #9a97d8;
+  --cathaya-pal-6: #7fb87a;
+  --cathaya-pal-7: #cbb05c;
+  --cathaya-pal-8: #9aa1af;
   --cathaya-surface: #242424;
   --cathaya-shadow-1: 0 1px 3px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.35);
   --cathaya-shadow-2: 0 4px 16px rgba(0, 0, 0, 0.45);
