@@ -14,7 +14,9 @@
   import { editorToMarkdown, markdownToEditor } from "./markdown";
   import { autoHideScrollbar } from "../actions/scrollbarAutoHide";
   import { setActiveEditor } from "./activeEditor.svelte";
-  import { getActiveTab } from "../stores/tabs.svelte";
+  import { getActiveTab, openFileInTab } from "../stores/tabs.svelte";
+  import { resolveWikiTarget, backlinksOf, outlinksOf } from "../wiki/wikiStore.svelte";
+  import { showToast } from "../stores/toast.svelte";
   import {
     currentFile,
     saveFile,
@@ -69,6 +71,22 @@
       // 草稿（新建）不抢焦点：焦点该落在标题行上，让用户先写标题。
       // 打开已有文件才把光标放到正文末尾。
       autofocus: currentFile.path ? "end" : false,
+      editorProps: {
+        // 点双链跳转。放在 handleClick 而不是容器 onclick：
+        // 一是 ProseMirror 自己就知道点击落在哪个位置，二是避免
+        // 给外层 div 挂 click 触发的 a11y 警告。
+        handleClick(_view, _pos, event) {
+          const el = (event.target as HTMLElement | null)?.closest?.(".wiki-link") as
+            | HTMLElement
+            | null;
+          if (!el) return false;
+          const target = el.dataset.wikiTarget?.trim();
+          if (!target) return false;
+          event.preventDefault();
+          void handleWikiJump(target);
+          return true; // 拦掉这次点击，别让光标跑进去
+        },
+      },
       onUpdate: () => {
         if (suppressUpdate) return;
         // 每键只做 O(1) 置脏 + 重置两个防抖定时器（序列化 300ms / 保存 1.5s）。
@@ -214,6 +232,28 @@
     await doRename(path, newBase);
   }
 
+  /**
+   * 点双链跳转。
+   *
+   * 用事件委托而不是给每个 decoration 绑监听——decoration 每次文档变化都会重建，
+   * 绑在上面的监听会跟着泄漏。挂在容器上一次就够。
+   */
+  /** 引用了当前文档的那些文件（靠 wiki 索引算） */
+  const backlinks = $derived(
+    currentFile.path ? backlinksOf(currentFile.path) : [],
+  );
+  /** 当前文档链出去的那些 */
+  const outlinks = $derived(currentFile.path ? outlinksOf(currentFile.path) : []);
+
+  async function handleWikiJump(target: string) {
+    const path = resolveWikiTarget(target);
+    if (path) {
+      await openFileInTab(path);
+    } else {
+      showToast(`「${target}」还没创建`);
+    }
+  }
+
   onMount(() => {
     editor = createEditor(largeDoc);
     editorLargeDoc = largeDoc;
@@ -313,7 +353,6 @@
 </script>
 
 <div
-  bind:this={element}
   class="cathaya-editor scrollbar-auto-hide"
   class:has-doc-title={showTitleRow}
   class:large-doc={editorLargeDoc}
@@ -339,9 +378,49 @@
       {/if}
     </div>
   {/if}
+
+  <!-- Tiptap 的挂载点单独一层：这样反向链接区天然排在正文之后，
+       不用靠 flex order 去猜顺序（Tiptap 会往挂载点里 append 编辑器 DOM）。 -->
+  <div class="editor-mount" bind:this={element}></div>
+
+  {#if currentFile.path && (backlinks.length > 0 || outlinks.length > 0)}
+    <div class="wiki-panel">
+      {#if backlinks.length > 0}
+        <div class="wiki-group">
+          <div class="wiki-group-title">
+            {backlinks.length} 个文件提到了本文
+          </div>
+          <div class="wiki-chips">
+            {#each backlinks as b (b.path)}
+              <button class="wiki-chip" onclick={() => void openFileInTab(b.path)}>
+                {b.name}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+      {#if outlinks.length > 0}
+        <div class="wiki-group">
+          <div class="wiki-group-title">本文提到了</div>
+          <div class="wiki-chips">
+            {#each outlinks as o (o.path)}
+              <button class="wiki-chip" onclick={() => void openFileInTab(o.path)}>
+                {o.name}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
+  .editor-mount {
+    /* 让正文把剩余高度撑满，短文档时反向链接区不会跑到屏幕中间 */
+    flex: 1 0 auto;
+  }
+
   .cathaya-editor {
     height: 100%;
     width: 100%;
@@ -417,6 +496,67 @@
     margin-top: 0.3rem;
     font-size: var(--cathaya-fs-12);
     color: var(--cathaya-danger);
+  }
+
+  /* 双链：像链接但更轻——下面一条淡虚线，悬停才显色。
+     不使用蓝色，是为了不和普通外链抢注意力。 */
+  :global(.ProseMirror .wiki-link) {
+    color: var(--cathaya-wiki, #6b7fd7);
+    border-bottom: 1px dashed color-mix(in srgb, var(--cathaya-wiki, #6b7fd7) 45%, transparent);
+    cursor: pointer;
+    transition: background-color var(--cathaya-motion-fast) ease;
+    border-radius: 2px;
+  }
+
+  :global(.ProseMirror .wiki-link:hover) {
+    background: color-mix(in srgb, var(--cathaya-wiki, #6b7fd7) 10%, transparent);
+  }
+
+  /* 目标文件还不存在：只给个淡淡的虚线下划线，不喊「错误」 */
+  :global(.ProseMirror .wiki-link-broken) {
+    color: var(--cathaya-faint);
+    border-bottom-style: dotted;
+  }
+
+  /* 反向链接 / 出链区：正文末尾一块安静的分区，和正文同栏宽。
+     没有就完全不出现——不要给「0 个引用」的位置。 */
+  .wiki-panel {
+    max-width: var(--editor-width, 720px);
+    margin: 2.5rem auto 0;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--cathaya-border);
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  .wiki-group-title {
+    font-size: var(--cathaya-fs-12);
+    color: var(--cathaya-faint);
+    margin-bottom: 0.45rem;
+    user-select: none;
+  }
+
+  .wiki-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .wiki-chip {
+    font-size: var(--cathaya-fs-13);
+    font-family: inherit;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--cathaya-radius-tight, 8px);
+    background: var(--cathaya-hover);
+    color: var(--cathaya-fg);
+    border: none;
+    cursor: pointer;
+    transition: background-color var(--cathaya-motion-fast) ease;
+  }
+
+  .wiki-chip:hover {
+    background: color-mix(in srgb, var(--cathaya-fg) 10%, var(--cathaya-hover));
   }
 
   /* 表格 */

@@ -53,6 +53,8 @@
   } from "./lib/stores/cathaya.svelte";
   import { sidebar, toggleSidebar, revealInFinder, removeFromRecent } from "./lib/stores/sidebar.svelte";
   import { activeEditor } from "./lib/editor/activeEditor.svelte";
+  import { rebuildWikiIndex } from "./lib/wiki/wikiStore.svelte";
+  import GraphView from "./lib/wiki/GraphView.svelte";
   import {
     longestParagraphChars,
     autoSplitLongParagraphs,
@@ -134,6 +136,10 @@
 
   let contentMenu = $state<{ x: number; y: number } | null>(null);
 
+  /** 知识图谱（全屏浮层）。放在这里而不是某个 store：
+      它没有跨组件共享的必要，是个纯视图状态。 */
+  let showGraph = $state(false);
+
   // 「新建」的位置选择（2026-12-09 作者要求）：
   // 正在看某个文件夹里的文件时，点顶部 ＋ 会问「在默认位置还是在这个文件夹」；
   // 其余情况（首页、默认目录里的文件）直接建在默认位置，不打扰。
@@ -163,6 +169,28 @@
     }
     newFileMenu = { x: e.clientX, y: e.clientY, ctxDir: ctx.dir, ctxName: ctx.name };
   }
+
+  /**
+   * 双链索引：文件夹列表变了、或者刚保存完一个文件，就重扫一次。
+   *
+   * 全量扫描 825 个文件约 70ms（Rust 侧一次遍历），所以不做增量、
+   * 不做缓存——缓存过期比重新扫一遍更难查。
+   * 保存后延迟 2.5 秒再扫：连续敲字时每 1.5 秒就保存一次，不能每次都扫。
+   */
+  let wikiRescanTimer: ReturnType<typeof setTimeout> | null = null;
+  $effect(() => {
+    const dirs = sidebar.folders.slice();
+    if (dirs.length === 0) return;
+    void rebuildWikiIndex(dirs);
+  });
+  $effect(() => {
+    if (saveStatus.state !== "saved") return;
+    if (sidebar.folders.length === 0) return;
+    if (wikiRescanTimer) clearTimeout(wikiRescanTimer);
+    wikiRescanTimer = setTimeout(() => {
+      void rebuildWikiIndex(sidebar.folders.slice());
+    }, 2500);
+  });
 
   /**
    * 失效文件：用户从它切走之后，自动从「最近」里清掉、并关掉那个标签。
@@ -234,6 +262,13 @@
       onClick: () => {
         contentMenu = null;
         showDocSearch();
+      },
+    },
+    {
+      label: "知识图谱",
+      onClick: () => {
+        contentMenu = null;
+        showGraph = true;
       },
     },
     {
@@ -706,6 +741,9 @@
     items={newFileMenuItems}
     onClose={() => (newFileMenu = null)}
   />
+{/if}
+{#if showGraph}
+  <GraphView onClose={() => (showGraph = false)} />
 {/if}
 <ToastHost />
 

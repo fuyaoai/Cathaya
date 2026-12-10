@@ -79,6 +79,16 @@ fn write_file(path: String, content: String) -> Result<(), String> {
     write_md_file(&path, &content)
 }
 
+/// 扫描一组文件夹，提取所有 `[[双链]]`。
+///
+/// 一次性扫完再返回，而不是让前端逐个文件 invoke——825 个文件逐个 IPC
+/// 要好几秒，一次扫完是几十毫秒（和搜索用同一套遍历规则）。
+#[tauri::command(async)]
+fn scan_wiki_links(folders: Vec<String>) -> Vec<cathaya_core::wiki::FileLink> {
+    let dirs: Vec<std::path::PathBuf> = folders.into_iter().map(std::path::PathBuf::from).collect();
+    cathaya_core::wiki::scan_wiki(&dirs)
+}
+
 /// 文件还在不在。
 ///
 /// 用途：启动恢复标签时过滤掉已经被移动/删除的文件。以前不管三七二十一
@@ -320,6 +330,7 @@ fn main() {
             watch_file,
             unwatch_file,
             file_exists,
+            scan_wiki_links,
             watch_folders,
             close_ready,
             list_dir,
