@@ -1,6 +1,6 @@
 [package]
 name = "cathaya"
-version = "0.3.1"
+version = "0.3.2"
 description = "🌲 Cathaya — 不抢戏的 Markdown 阅读编辑器"
 authors = ["Cathaya Contributors"]
 edition = "2021"
