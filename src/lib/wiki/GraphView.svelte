@@ -17,6 +17,7 @@
   import { onMount, onDestroy } from "svelte";
   import { wiki } from "../wiki/wikiStore.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
+  import { FORCE_LIMIT, spiralLayout } from "./graphLayout";
 
   let { onClose }: { onClose: () => void } = $props();
 
@@ -35,6 +36,13 @@
   let alpha = 1;
 
   const RADIUS = 4.5;
+  let staticLayout = $state(false);
+
+  /** 已知画布尺寸（px），布局要按它来，否则大图必然溢出 */
+  function canvasSize(): { w: number; h: number } {
+    const r = wrapEl?.getBoundingClientRect();
+    return { w: Math.max(320, r?.width ?? 1100), h: Math.max(240, r?.height ?? 760) };
+  }
 
   function buildLayout() {
     // 只保留有边相连的节点
@@ -62,14 +70,28 @@
       deg[b]++;
     }
 
-    // 初始撒在圆环上：比随机点更快收敛，也不会一开始全叠在一起
-    const R = Math.min(320, 40 + list.length * 4);
+    const { w, h } = canvasSize();
+    const n = list.length;
+
+    if (n > FORCE_LIMIT) {
+      // 大图：静态螺旋布局（纯函数，见 graphLayout.ts —— 抽出去是为了
+      // 能用测试守住「装得进画布」，布局炸开时画面只是空白、不报错）。
+      pts = spiralLayout(n, edges, deg, w, h).map((p) => ({ ...p, vx: 0, vy: 0 }));
+      staticLayout = true;
+      return;
+    }
+
+    // 小图：力导向。初始用向日葵螺旋撒点（比随机点收敛快，也不会开局全叠一起）。
+    staticLayout = false;
+    const R = Math.min(320, 40 + n * 4);
+    const GA = Math.PI * (3 - Math.sqrt(5));
     pts = list.map((_, i) => {
-      const ang = (i / Math.max(1, list.length)) * Math.PI * 2;
+      const rad = R * Math.sqrt((i + 0.5) / n);
+      const ang = i * GA;
       return {
         i,
-        x: Math.cos(ang) * R * (0.6 + Math.random() * 0.4),
-        y: Math.sin(ang) * R * (0.6 + Math.random() * 0.4),
+        x: Math.cos(ang) * rad * (0.6 + Math.random() * 0.4),
+        y: Math.sin(ang) * rad * (0.6 + Math.random() * 0.4),
         vx: 0,
         vy: 0,
         deg: deg[i],
@@ -179,8 +201,12 @@
 
     // 边
     ctx.strokeStyle = border;
-    ctx.lineWidth = 0.8;
-    ctx.globalAlpha = 0.75;
+    // 边一多就成了背景雾：5982 条线全用 0.75 透明度会盖住点。
+    // 大图按边数自适应压淡，让「点」和「簇」保持可读。
+    ctx.lineWidth = staticLayout ? 0.5 : 0.8;
+    ctx.globalAlpha = staticLayout
+      ? Math.max(0.12, Math.min(0.6, 1800 / Math.max(1, edges.length)))
+      : 0.75;
     for (const [a, b] of edges) {
       ctx.beginPath();
       ctx.moveTo(pts[a].x, pts[a].y);
@@ -231,6 +257,11 @@
   }
 
   function loop() {
+    // 大图是静态布局：算完就不再动了，没必要每帧重算一遍再重画
+    if (staticLayout) {
+      draw();
+      return;
+    }
     step();
     draw();
     raf = requestAnimationFrame(loop);
@@ -284,10 +315,17 @@
   }
 
   onMount(() => {
-    buildLayout();
     resize();
+    buildLayout();
     raf = requestAnimationFrame(loop);
-    const ro = new ResizeObserver(resize);
+    const ro = new ResizeObserver(() => {
+      resize();
+      // 画布变了尺寸，静态布局也得重排（它按画布宽高算）
+      if (staticLayout) {
+        buildLayout();
+        draw();
+      }
+    });
     if (wrapEl) ro.observe(wrapEl);
     return () => {
       cancelAnimationFrame(raf);
