@@ -86,7 +86,13 @@ fn write_file(path: String, content: String) -> Result<(), String> {
 #[tauri::command(async)]
 fn scan_wiki_links(folders: Vec<String>) -> Vec<cathaya_core::wiki::FileLink> {
     let dirs: Vec<std::path::PathBuf> = folders.into_iter().map(std::path::PathBuf::from).collect();
-    cathaya_core::wiki::scan_wiki(&dirs)
+    // 双链是锦上添花：解析万一再出问题，也要降级成「没有双链」，
+    // 不能让整个应用跟着挂。2026-12-10 就是这么崩的——解析里越界 panic
+    // 跑在 tokio worker 上，没人接，进程直接 abort，用户只看到「意外退出」。
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        cathaya_core::wiki::scan_wiki(&dirs)
+    }))
+    .unwrap_or_default()
 }
 
 /// 文件还在不在。
