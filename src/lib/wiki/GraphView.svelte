@@ -1,36 +1,48 @@
 <!--
-  GraphView.svelte — 双链构成的整个知识图谱。
+  GraphView.svelte — 知识图谱。
 
-  设计对齐 Obsidian 1.6.5 的图谱（参数从它的 /sim.js 反解，见 forceSim.ts）：
-  力导向、节点按度数大小、边半透明、hover 高亮邻居、可缩放平移拖动。
+  布局模型：**文件夹即星球**（2026-12-10 作者定）。
+  每个导入的文件夹是一颗星球，同文件夹的文件天然聚在一起；
+  双链只是星球之间的连线；最近打开的文件单独成一颗小星球。
+  位置一次算完、打开即静止，不跑物理模拟。
 
-  三个实现决定：
+  为什么不用力导向（0.4.0 试过，已撤掉）：力导向只认链接。
+  作者实际导入的 4691 个文件里只有 1887 个含双链，剩下 2800 个会被斥力吹到
+  天边，打开图谱就是「空的」；而且大图要预热好几秒。
 
-  1. **物理用 d3-force**。Obsidian 用的也是它。我先手写过一版 Barnes-Hut，
-     踩了两个基础坑（坐标相同的点让四叉树无限递归栈溢出；斥力随节点数叠加
-     把布局推到 1e41），改用成熟库更诚实。
+  渲染：Canvas 2D 单 path 批量绘制。实测 5000 节点 + 15000 边只要 2.11ms，
+  WebGL 在这个量级没有收益。
 
-  2. **渲染用 Canvas 2D 单 path**。实测 5000 节点 + 15000 边：
-     逐个 arc+fill 2.65ms，单 path 批量 fill 2.11ms，WebGL 反而不必要
-     （多了着色器和缓冲区维护成本，收益在 8000 节点以下看不出来）。
-
-  3. **打开就把布局算好**。Obsidian 是「从中心炸开、慢慢舒展」，
-     用户要盯着它散好几秒。这里在 worker 里预热到收敛，直接把稳定布局
-     贴上去——打开即静止，比它快。
+  交互：滚轮缩放、拖动平移、拖节点、hover 高亮邻居、点击打开、Esc 关闭。
 -->
+
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { wiki } from "../wiki/wikiStore.svelte";
   import { openFileInTab } from "../stores/tabs.svelte";
+  import { sidebar } from "../stores/sidebar.svelte";
   import {
-    createSim,
-    initialPositions,
-    type Sim,
-    type SimNode,
-    type SimLink,
-  } from "./forceSim";
+    clusterKeyOf,
+    clusterLabel,
+    layoutClusters,
+    placeInCluster,
+    type ClusterBox,
+  } from "./clusterLayout";
+
 
   let { onClose }: { onClose: () => void } = $props();
+
+  /** 图上的一个点（静态布局，没有速度） */
+  interface SimNode {
+    id: string;
+    x: number;
+    y: number;
+    deg: number;
+  }
+  interface SimLink {
+    source: string;
+    target: string;
+  }
 
   let canvasEl = $state<HTMLCanvasElement | null>(null);
   let wrapEl = $state<HTMLDivElement | null>(null);
@@ -59,15 +71,14 @@
    * 上千个同色圆点就是一团均匀噪声，再整齐也不好看。
    */
   let colorIdx = new Int8Array(0);
+  /** 集群（星球）信息，渲染标签用 */
+  let clusters = $state.raw<ClusterBox[]>([]);
+  /** 节点 → 集群下标 */
+  let clusterOf = new Int32Array(0);
   /** 边的下标对（渲染直接用，不再解析 source/target） */
   let edgeIdx = new Int32Array(0);
 
-  let sim: Sim | null = null;
   let raf = 0;
-  /** 物理预热跑在 worker 里，主线程只负责画 */
-  let worker: Worker | null = null;
-  /** worker 还在推物理 → 主线程别自己 tick，免得两边打架 */
-  let workerActive = false;
 
   /** 视图变换：世界坐标 → 屏幕。k 是缩放，tx/ty 是平移 */
   let view = { k: 1, tx: 0, ty: 0 };
@@ -88,8 +99,6 @@
   let panStart = { x: 0, y: 0, tx: 0, ty: 0 };
 
   const TAU = Math.PI * 2;
-  /** 超过这个节点数就在相邻帧之间分片预计算，避免卡住主线程 */
-  const HEAVY = 700;
 
   function measure() {
     const r = wrapEl?.getBoundingClientRect();
@@ -106,16 +115,31 @@
   }
 
   function build() {
-    // 只画有链接的文件：孤立节点在图上是一团噪声
-    const linked = new Set<string>();
-    for (const n of wiki.nodes) {
-      if (n.out.length > 0) linked.add(n.path);
-      for (const t of n.out) linked.add(t);
+    // 画**全部**节点，不再只画有链接的。
+    //
+    // 之前只画「有出链或被引用」的文件，理由是孤立点在图上是噪声。
+    // 但作者实际导入的 4691 个文件里只有 1887 个含双链——剩下 2800 个全被过滤掉，
+    // 再被斥力吹到天边，打开就是「图谱是空的」。
+    //
+    // 现在的模型：文件夹即星球。同文件夹的文件天然聚成一颗星球，
+    // 双链只是星球之间的连线。没有双链的文件也在星球里待着。
+    const list = wiki.nodes;
+    if (list.length === 0) {
+      meta = [];
+      nodes = [];
+      links = [];
+      edgeIdx = new Int32Array(0);
+      nbr = [];
+      deg = [];
+      colorIdx = new Int8Array(0);
+      clusterOf = new Int32Array(0);
+      clusters = [];
+      stats = { nodes: 0, links: 0 };
+      return;
     }
-    const list = wiki.nodes.filter((n) => linked.has(n.path));
-    const index = new Map(list.map((n, i) => [n.path, i]));
 
     meta = list.map((n) => ({ path: n.path, name: n.name }));
+    const index = new Map(list.map((n, i) => [n.path, i]));
 
     const raw: { a: number; b: number }[] = [];
     for (const n of list) {
@@ -132,53 +156,71 @@
       deg[e.b]++;
     }
 
-    const pos = initialPositions(list.length);
-    nodes = list.map((_, i) => ({
-      id: `n${i}`,
-      x: pos[i].x,
-      y: pos[i].y,
-      vx: 0,
-      vy: 0,
-      fx: null,
-      fy: null,
-      deg: deg[i],
-    }));
-    links = raw.map((e) => ({ source: `n${e.a}`, target: `n${e.b}` }) as SimLink);
-
-    nbr = Array.from({ length: list.length }, () => new Set<number>());
-    for (const e of raw) {
-      nbr[e.a].add(e.b);
-      nbr[e.b].add(e.a);
-    }
-
-    // 力参数按**特征长度**定标，不能照搬 Obsidian 的绝对值。
-    //
-    // Obsidian 的 linkDistance 250 / collideRadius 60 是给它那股节点规模的图
-    // 调的。1447 个节点还用 radius 60，等于每对邻居至少要隔 60 单位，
-    // 把整个图撑成一团均匀点阵，看不出任何聚类结构（实测就是这样）。
-    //
-    // 做法：每个节点能分到的画布面积开根号 = 特征长度 L，
-    // 所有长度参数都表达成 L 的倍数，于是无论多少节点都铺得满、看得清。
-    const L = Math.sqrt((W * H * 0.7) / Math.max(list.length, 1));
-    const linkDistance = Math.max(30, Math.min(180, L * 1.7));
-    const collideRadius = Math.max(6, Math.min(60, L * 0.55));
-    const repelStrength = -Math.max(30, Math.min(1000, L * L * 1.1));
-
-    // 按「父文件夹名」分组，最多 8 组，第一组（最多节点）用主色
-    const dirCount = new Map<string, number>();
-    for (const n of list) {
-      const parts = n.path.split("/");
-      const dir = parts.length > 1 ? parts[parts.length - 2] : "";
-      dirCount.set(dir, (dirCount.get(dir) ?? 0) + 1);
-    }
-    const dirOrder = [...dirCount.entries()].sort((a, b) => b[1] - a[1]).map(([d]) => d);
-    const dirRank = new Map(dirOrder.map((d, i) => [d, Math.min(i, 7)]));
-    colorIdx = new Int8Array(list.length);
+    // ---- 集群：按「导入根下的顶层文件夹」分 ----
+    const roots = sidebar.folders ?? [];
+    const bucket = new Map<string, number[]>();
     for (let i = 0; i < list.length; i++) {
-      const parts = list[i].path.split("/");
-      const dir = parts.length > 1 ? parts[parts.length - 2] : "";
-      colorIdx[i] = dirRank.get(dir) ?? 0;
+      const k = clusterKeyOf(list[i].path, roots);
+      const arr = bucket.get(k);
+      if (arr) arr.push(i);
+      else bucket.set(k, [i]);
     }
+    // 最近打开的文件：如果它不在任何已导入文件夹里，归到「最近打开」集群。
+    // 作者说的「散落的、没正式导入的，但也能自然聚在一起」。
+    const recentOnly: number[] = [];
+    const recentPaths = new Set((sidebar.recent ?? []).map((r) => r.path));
+    for (let i = 0; i < list.length; i++) {
+      const k = clusterKeyOf(list[i].path, roots);
+      if (k === "__other__" && recentPaths.has(list[i].path)) recentOnly.push(i);
+    }
+    if (recentOnly.length > 0) {
+      // 从 __other__ 里拆出来单独成簇
+      const other = bucket.get("__other__") ?? [];
+      bucket.set(
+        "__other__",
+        other.filter((i) => !recentOnly.includes(i)),
+      );
+      bucket.set("__recent__", recentOnly);
+    }
+
+    const inputs = [...bucket.entries()]
+      .filter(([, arr]) => arr.length > 0)
+      .map(([key, arr]) => ({
+        key,
+        label: key === "__recent__" ? "最近打开" : clusterLabel(key),
+        size: arr.length,
+      }));
+
+    // 星球大小：最大的那颗半径按节点总数定。
+    // 目标是整张图铺满画布——不铺满就缩在中间一点点。
+    const placed = layoutClusters(inputs, 320);
+    clusters = placed.boxes;
+
+    // ---- 节点坐标：集群内向日葵螺旋 ----
+    clusterOf = new Int32Array(list.length);
+    const posOf = new Map<number, { x: number; y: number }>();
+    clusters.forEach((box, ci) => {
+      const arr = bucket.get(box.key) ?? [];
+      clusterOf[arr[0]] = ci;
+      for (const i of arr) clusterOf[i] = ci;
+      const p = placeInCluster(box, arr, deg, 0.88);
+      for (const [i, xy] of p) posOf.set(i, xy);
+    });
+
+    nodes = list.map((_, i) => {
+      const xy = posOf.get(i) ?? { x: 0, y: 0 };
+      return {
+        id: `n${i}`,
+        x: xy.x,
+        y: xy.y,
+        vx: 0,
+        vy: 0,
+        fx: null,
+        fy: null,
+        deg: deg[i],
+      };
+    });
+    links = raw.map((e) => ({ source: `n${e.a}`, target: `n${e.b}` }) as SimLink);
 
     idIndex = new Map(list.map((_, i) => [`n${i}`, i]));
     edgeIdx = new Int32Array(raw.length * 2);
@@ -187,15 +229,19 @@
       edgeIdx[2 * i + 1] = raw[i].b;
     }
 
+    nbr = Array.from({ length: list.length }, () => new Set<number>());
+    for (const e of raw) {
+      nbr[e.a].add(e.b);
+      nbr[e.b].add(e.a);
+    }
+
+    // 颜色 = 集群编号
+    colorIdx = new Int8Array(list.length);
+    for (let i = 0; i < list.length; i++) colorIdx[i] = Math.min(clusterOf[i], 7);
+
     stats = { nodes: list.length, links: raw.length };
-    sim = createSim(nodes, links, { linkDistance, collideRadius, repelStrength });
   }
 
-  /**
-   * 预热到收敛。Obsidian 是让用户看着它散开；我们直接把结果贴上去。
-   * 大图分片跑（每帧 8ms 预算），期间先画当前状态，视觉上是「逐渐长开」，
-   * 但不会卡输入。
-   */
   /**
    * 预热：物理全部丢给 worker。
    *
@@ -204,70 +250,46 @@
    * 视觉上是「逐渐长成」，但输入全程不卡——这是比 Obsidian
    * 「从中心炸开慢慢舒展」更好的地方：它那几秒主线程是在算的。
    */
+  /**
+   * 布局是静态的（文件夹即星球，位置一次算完），所以没有物理要跑：
+   * 打开图谱就是最终形态，不用等收敛。
+   *
+   * 之前用力导向 + worker 预热，1447 个节点要等好几秒，而且没有双链的
+   * 文件会被斥力吹到天边。现在这两个问题都不存在了。
+   */
   function prewarm() {
-    const total = nodes.length > HEAVY ? 260 : 320;
-    try {
-      worker = new Worker(new URL("./sim.worker.ts", import.meta.url), {
-        type: "module",
-      });
-    } catch {
-      // Worker 起不来（CSP / 老 WebView）：退回主线程慢慢算，功能不丢
-      void prewarmOnMain(total);
-      return;
-    }
-    workerActive = true;
-    worker.onmessage = (ev: MessageEvent<{ positions: Float32Array; done: boolean }>) => {
-      const { positions, done } = ev.data;
-      if (positions.length === nodes.length * 2) {
-        for (let i = 0; i < nodes.length; i++) {
-          nodes[i].x = positions[2 * i];
-          nodes[i].y = positions[2 * i + 1];
-        }
-      }
-      if (done) {
-        workerActive = false;
-        finalizeLayout();
-      } else {
-        draw();
-      }
-    };
-    worker.onerror = () => {
-      workerActive = false;
-      void prewarmOnMain(total);
-    };
-    worker.postMessage({
-      nodes: nodes.map((n) => ({ id: n.id, deg: n.deg })),
-      links: links.map((l) => ({
-        source: (l.source as unknown as SimNode).id,
-        target: (l.target as unknown as SimNode).id,
-      })),
-      steps: total,
-      collideRadius: sim?.opts.collideRadius ?? 60,
-    });
-  }
-
-  /** worker 不可用时的兜底：主线程分帧算 */
-  async function prewarmOnMain(total: number) {
-    if (!sim) return;
-    let i = 0;
-    while (i < total && !sim.done) {
-      const t0 = performance.now();
-      while (i < total && !sim.done && performance.now() - t0 < 8) {
-        sim.tick();
-        i++;
-      }
-      draw();
-      await new Promise((r) => requestAnimationFrame(r));
-    }
     finalizeLayout();
   }
 
-  /** 物理稳定后：把图装进画布并标记可交互 */
+  /** 把图装进画布并标记可交互 */
   function finalizeLayout() {
-    const f = sim!.fit(W, H, 0.86);
-    fitCx = f.cx;
-    fitCy = f.cy;
-    view = { k: f.scale, tx: 0, ty: 0 };
+    if (nodes.length === 0) {
+      ready = true;
+      draw();
+      return;
+    }
+    // 用集群圆盘算包围盒（比节点极值稳，不会被个别飞出界的点带偏）
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const b of clusters) {
+      if (b.cx - b.r < minX) minX = b.cx - b.r;
+      if (b.cx + b.r > maxX) maxX = b.cx + b.r;
+      if (b.cy - b.r < minY) minY = b.cy - b.r;
+      if (b.cy + b.r > maxY) maxY = b.cy + b.r;
+    }
+    if (!Number.isFinite(minX)) {
+      for (const n of nodes) {
+        if (n.x < minX) minX = n.x;
+        if (n.x > maxX) maxX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.y > maxY) maxY = n.y;
+      }
+    }
+    const bw = Math.max(maxX - minX, 1);
+    const bh = Math.max(maxY - minY, 1);
+    fitCx = (minX + maxX) / 2;
+    fitCy = (minY + maxY) / 2;
+    // 留 6% 的边，给集群标签和节点余量
+    view = { k: Math.min((W * 0.94) / bw, (H * 0.94) / bh), tx: 0, ty: 0 };
     ready = true;
     draw();
   }
@@ -423,7 +445,22 @@
       ctx.stroke();
     }
 
-    // ---- 标签 ----
+    // ---- 集群标签 ----
+    // 每颗星球标上文件夹名，这是「文件夹即星球」最关键的一眼信息
+    ctx.font = `600 13px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const b of clusters) {
+      const px = sx(b.cx);
+      const py = sy(b.cy - b.r) - 10;
+      if (px < -80 || px > W + 80 || py < -20 || py > H + 20) continue;
+      ctx.fillStyle = fg;
+      ctx.globalAlpha = 0.55;
+      ctx.fillText(`${b.label} · ${b.size}`, px, py);
+    }
+    ctx.globalAlpha = 1;
+
+    // ---- 节点标签 ----
     // 缩放够大才铺开标；否则只标 hover 的那一小圈，避免糊成一团
     const showAll = view.k > 1.1;
     ctx.font = `11px ui-sans-serif, system-ui, -apple-system, "PingFang SC", sans-serif`;
@@ -473,16 +510,11 @@
 
   function onMove(e: MouseEvent) {
     const { x, y } = localXY(e);
-    if (dragIdx >= 0 && sim) {
-      // 拖节点：把它钉在鼠标位置，并让物理跑几步把邻居带过去
+    if (dragIdx >= 0) {
+      // 静态布局：直接改坐标
       const n = nodes[dragIdx];
-      n.fx = wx(x) - dragOff.x;
-      n.fy = wy(y) - dragOff.y;
-      sim.reheat(0.3);
-      // worker 空闲时主线程自己推几步，拖动才有「牵着邻居走」的感觉
-      if (!workerActive) {
-        for (let i = 0; i < 2; i++) sim.tick();
-      }
+      n.x = wx(x) - dragOff.x;
+      n.y = wy(y) - dragOff.y;
       draw();
       return;
     }
@@ -508,8 +540,7 @@
       dragIdx = i;
       const n = nodes[i];
       dragOff = { x: wx(x) - n.x, y: wy(y) - n.y };
-      n.fx = n.x;
-      n.fy = n.y;
+      panStart = { x, y, tx: view.tx, ty: view.ty };
       if (canvasEl) canvasEl.style.cursor = "grabbing";
     } else {
       panning = true;
@@ -522,17 +553,12 @@
     if (dragIdx >= 0) {
       const { x, y } = localXY(e);
       const moved = Math.hypot(x - (panStart.x || x), y - (panStart.y || y));
-      const n = nodes[dragIdx];
       // 鼠标没怎么动 = 点击，不是拖动 → 打开文件
       if (moved < 4 && meta[dragIdx]) {
         void openFileInTab(meta[dragIdx].path);
         onClose();
         return;
       }
-      // 松手后解除钉住，让它回到物理系统里
-      n.fx = null;
-      n.fy = null;
-      sim?.reheat(0.2);
       dragIdx = -1;
     }
     panning = false;
@@ -577,15 +603,11 @@
       cancelAnimationFrame(raf);
       ro.disconnect();
       window.removeEventListener("resize", onResize);
-      sim?.destroy();
     };
   });
 
   onDestroy(() => {
     cancelAnimationFrame(raf);
-    worker?.terminate();
-    worker = null;
-    sim?.destroy();
   });
 </script>
 

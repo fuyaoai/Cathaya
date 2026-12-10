@@ -133,6 +133,23 @@
     currentFile.path ? stripExtension(baseName(currentFile.path)) : currentFile.draftTitle,
   );
 
+  /**
+   * 草稿态把焦点明确放到标题行。
+   *
+   * 为什么必须显式做：编辑器 `autofocus: false`，标题行也没人 focus，
+   * 焦点落空后浏览器会把它交给页面上第一个可编辑元素——恰好就是标题。
+   * 用户点「新建」后直接打字，字就全进了标题。
+   */
+  $effect(() => {
+    if (isDraft && titleEl) {
+      queueMicrotask(() => {
+        if (isDraft && titleEl && document.activeElement !== titleEl) {
+          titleEl.focus();
+        }
+      });
+    }
+  });
+
   function todayLabel(): string {
     const d = new Date();
     const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -179,6 +196,12 @@
       currentFile.draftTitle = text;
       const tab = getActiveTab();
       if (tab) tab.title = text || "未命名";
+      // 只写了标题也算「开始写了」——同样要落盘。
+      // 之前只在正文有内容时才落盘，用户写完标题就切走 → 标题丢了。
+      if (text) {
+        markDirtyTick();
+        triggerAutoSave();
+      }
     }
     if (titleTimer) clearTimeout(titleTimer);
     titleTimer = setTimeout(() => void commitTitle(), 700);

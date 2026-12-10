@@ -411,7 +411,7 @@ async function freeName(dir: string, base: string): Promise<string> {
  *
  * @returns 落盘成功返回 true；失败会把错误写进 saveStatus
  */
-async function materializeDraft(content: string): Promise<boolean> {
+async function materializeDraft(content: string | null): Promise<boolean> {
   const dir = currentFile.pendingDir;
   if (!dir) return false;
   const tab = getActiveTab();
@@ -424,11 +424,12 @@ async function materializeDraft(content: string): Promise<boolean> {
     // 顺序很关键：**先把内容写进文件，再改 currentFile.path**。
     // path 一改，initFileSync 的 $effect 会从磁盘重新加载，把 dirty 清空。
     // 如果那时候文件还是空的（只 create 没 write），用户写的内容就没了。
-    await invoke("write_file", { path, content });
+    const body = content ?? "";
+    await invoke("write_file", { path, content: body });
 
     currentFile.path = path;
     currentFile.pendingDir = null;
-    currentFile.content = content;
+    currentFile.content = body;
     currentFile.dirty = null;
     currentFile.dirtyState = false;
     if (tab) {
@@ -451,9 +452,15 @@ export async function saveFile(opts: { force?: boolean } = {}): Promise<void> {
   if (!currentFile.path) {
     if (!currentFile.pendingDir) return;
     const latest = serializeFlusher ? serializeFlusher() : currentFile.dirty;
-    if (!latest || !latest.trim()) return;
+    // 「写了东西」= 正文有字 **或** 标题有字。
+    // 只判正文的话，用户写完标题就切走，标题会丢——标题是文件名，更不能丢。
+    const hasTitle = currentFile.draftTitle.trim().length > 0;
+    if ((!latest || !latest.trim()) && !hasTitle) return;
     // materializeDraft 内部已经把内容写进新文件了，不需要再走下面的 write_file
-    await materializeDraft(latest);
+    const ok = await materializeDraft(latest);
+    if (!ok) return;
+    // 落盘成功后 return：内容已经写进去了，再走下面那套 compare-and-swap
+    // 反而会拿刚创建的文件的 mtime 跟磁盘比，可能误判成「外部改过」。
     return;
   }
   // 落盘之后路径一定有了，但 TS 看不出 materializeDraft 的副作用，
