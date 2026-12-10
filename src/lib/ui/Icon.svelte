@@ -26,7 +26,8 @@
     | "moon"
     | "monitor"
     | "sidebar"
-    | "file-plus";
+    | "file-plus"
+    | "graph";
 
   let {
     name,
@@ -111,6 +112,14 @@
     <path
       d="M10.9 2.1a1.1 1.1 0 0 1 1.6 0l1.4 1.4a1.1 1.1 0 0 1 0 1.6L5.7 13.3l-3 .8.8-3z"
     />
+  {:else if name === "graph"}
+    <!-- 知识图谱：三个节点连成三角，最朴素的「关系」表示 -->
+    <circle cx="8" cy="3.5" r="1.9" />
+    <circle cx="3.6" cy="12" r="1.9" />
+    <circle cx="12.4" cy="12" r="1.9" />
+    <path d="M6.9 5.2 4.6 10.2" />
+    <path d="M9.1 5.2 11.4 10.2" />
+    <path d="M5.4 12h5.2" />
   {:else if name === "link"}
     <!-- 链环（feather link 缩放到 16 网格）——符号链接的 🔗 标记 -->
     <g transform="translate(-4 -4)">

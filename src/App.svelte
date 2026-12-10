@@ -513,6 +513,14 @@
     >
       <Icon name="file-plus" size={15} />
     </button>
+    <button
+      class="icon-btn"
+      onclick={() => (showGraph = true)}
+      title="知识图谱"
+      aria-label="知识图谱"
+    >
+      <Icon name="graph" size={15} />
+    </button>
   </div>
 
   <!-- 主体：侧边栏卡片（顶到窗口最上面）+ 右侧一整列 -->

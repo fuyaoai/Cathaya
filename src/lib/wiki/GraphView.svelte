@@ -327,8 +327,9 @@
     z-index: 60;
     display: flex;
     flex-direction: column;
-    background: color-mix(in srgb, var(--cathaya-bg) 92%, transparent);
-    backdrop-filter: blur(14px);
+    /* 用不透明底色，不用毛玻璃：底层如果是欢迎页，透上来的 logo 和按钮
+       糊成一团脏色块，比纯色难看得多。 */
+    background: var(--cathaya-bg);
     outline: none;
   }
 
