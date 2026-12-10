@@ -13,9 +13,12 @@
 # 发之前必须先在 CHANGELOG.md 里写好 `## [x.y.z] — 日期` 那一节——
 # 版本说明是给人看的，不该由脚本从 commit message 拼出来。
 #
-# 为什么不用 `pnpm tauri build` 自带的 dmg 打包：那条路径里只要有空格或中文
-# （比如 "紫竹林 AIOS/Agent Project"），Tauri 的 bundle_dmg.sh 就会失败。
-# 这里改用 hdiutil 直接做，功能一样，只是没有背景图和「拖到这里」的箭头。
+# 为什么不用 `pnpm tauri build` 自带的 dmg 打包：Tauri 的 bundle_dmg.sh 里用
+# AppleScript 摆窗口布局，项目路径一旦含空格或中文就会失败（历史原因：
+# 项目原来放在 "Desktop/紫竹林 AIOS/Agent Project/" 下，每次都炸）。
+# 2026-12-10 项目已迁到 ~/Fuyao/workspace/Cathaya，路径干净了，理论上现在
+# 自带打包也能用；但 hdiutil 这条更可控（不受 AppleScript 权限影响），继续用。
+# 代价是没有背景图和「拖到这里」的箭头。
 
 set -euo pipefail
 
