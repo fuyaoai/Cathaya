@@ -29,15 +29,22 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "**"
+        ]
       },
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src asset: http://asset.localhost blob:; base-uri 'self'; form-action 'none'",
-      "capabilities": ["default"]
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src asset: http://asset.localhost blob:; base-uri 'self'; form-action 'none'; worker-src 'self' blob:",
+      "capabilities": [
+        "default"
+      ]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "app"],
+    "targets": [
+      "dmg",
+      "app"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -50,39 +57,59 @@
     "longDescription": "Markdown 原生 + PDF/HTML 兼容阅读。双击就能看，左侧管好最近和文件夹，搜索像 Spotlight 一样统一，文件始终在你自己硬盘上。",
     "fileAssociations": [
       {
-        "ext": ["md", "markdown", "mdx"],
+        "ext": [
+          "md",
+          "markdown",
+          "mdx"
+        ],
         "name": "Markdown Document",
         "description": "Markdown 文档",
         "role": "Editor",
         "rank": "Owner",
-        "contentTypes": ["net.daringfireball.markdown"],
+        "contentTypes": [
+          "net.daringfireball.markdown"
+        ],
         "mimeType": "text/markdown"
       },
       {
-        "ext": ["txt", "text"],
+        "ext": [
+          "txt",
+          "text"
+        ],
         "name": "Plain Text Document",
         "description": "纯文本文档",
         "role": "Editor",
         "rank": "Alternate",
-        "contentTypes": ["public.plain-text"],
+        "contentTypes": [
+          "public.plain-text"
+        ],
         "mimeType": "text/plain"
       },
       {
-        "ext": ["html", "htm"],
+        "ext": [
+          "html",
+          "htm"
+        ],
         "name": "HTML Document",
         "description": "HTML 文档（只读渲染）",
         "role": "Viewer",
         "rank": "Alternate",
-        "contentTypes": ["public.html"],
+        "contentTypes": [
+          "public.html"
+        ],
         "mimeType": "text/html"
       },
       {
-        "ext": ["pdf"],
+        "ext": [
+          "pdf"
+        ],
         "name": "PDF Document",
         "description": "PDF 文档（内嵌查看）",
         "role": "Viewer",
         "rank": "Alternate",
-        "contentTypes": ["com.adobe.pdf"],
+        "contentTypes": [
+          "com.adobe.pdf"
+        ],
         "mimeType": "application/pdf"
       }
     ],
