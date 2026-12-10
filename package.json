@@ -1,7 +1,7 @@
 {
   "name": "cathaya",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "description": "🌲 Cathaya — 不抢戏的 Markdown 阅读编辑器",
   "author": "Cathaya Contributors",
