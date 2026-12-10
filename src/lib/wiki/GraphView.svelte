@@ -328,7 +328,7 @@
 
     const styles = getComputedStyle(cv);
     const fg = styles.getPropertyValue("--cathaya-fg").trim() || "#111";
-    const faint = styles.getPropertyValue("--cathaya-faint").trim() || "#999";
+    const faint = styles.getPropertyValue("--cathaya-muted").trim() || "#6b6b6b";
     const border = styles.getPropertyValue("--cathaya-border").trim() || "#ddd";
     void border;
     const accent =

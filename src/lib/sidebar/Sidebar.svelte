@@ -63,6 +63,14 @@
   // （和 ⌘, / 命令面板共用一个），所以这里只往上抛一个回调，不自己存状态。
   let { onOpenSettings }: { onOpenSettings: () => void } = $props();
 
+  /**
+   * 版本号显示在设置按钮旁边。
+   *
+   * 来源是 Tauri 的 getVersion()（读 tauri.conf.json 里编译进去的版本），
+   * 不是 package.json —— 那样两边会漂移。读不到就留空，不显示假的。
+   */
+  let appVersion = $state("");
+
   /** 底栏右边的外观三格。as const 让 icon 推断成字面量类型，能直接喂给 Icon */
   const themeOptions = [
     { mode: "light", icon: "sun", title: "亮色" },
@@ -73,6 +81,14 @@
   onMount(() => {
     initSidebar();
     window.addEventListener("keydown", onSidebarKeydown);
+    // 版本号从 Tauri 取（读的是编译进二进制的 tauri.conf.json），
+    // 不读 package.json——那样两边版本号会各说各话。
+    void import("@tauri-apps/api/app")
+      .then((m) => m.getVersion())
+      .then((v) => (appVersion = v))
+      .catch(() => {
+        /* 浏览器里跑（测试/预览）没有 Tauri，留空即可 */
+      });
   });
 
   onDestroy(() => {
@@ -587,14 +603,19 @@
 
     <!-- ===== 底栏：左设置，右外观三格 ===== -->
     <footer class="sidebar-foot">
-      <button
-        class="foot-btn"
-        onclick={onOpenSettings}
-        title="⌘, 设置"
-        aria-label="设置"
-      >
-        <Icon name="gear" size={15} />
-      </button>
+      <div class="foot-left">
+        <button
+          class="foot-btn"
+          onclick={onOpenSettings}
+          title="⌘, 设置"
+          aria-label="设置"
+        >
+          <Icon name="gear" size={15} />
+        </button>
+        {#if appVersion}
+          <span class="foot-version" title="当前版本 v{appVersion}">v{appVersion}</span>
+        {/if}
+      </div>
 
       <!-- 三格连体开关：太阳 / 月亮 / 显示器（跟随系统），当前项高亮 -->
       <div class="theme-seg" role="group" aria-label="外观">
@@ -691,6 +712,25 @@
 
   /* ===== 底栏：左设置齿轮，右外观三格 =====
      没有 border-top —— 卡片内部同样不要分割线，靠 padding 拉开距离。 */
+  /* 左下角：设置按钮 + 旁边的版本号纯文字 */
+  .foot-left {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  /* 版本号就是一行灰字：不加边框、不做成按钮，只是让人一眼看到当前版本。
+     用 tabular-nums 让 0.5.0 → 0.5.1 这种变化不抖动。 */
+  .foot-version {
+    font-size: var(--cathaya-fs-12, 12px);
+    color: var(--cathaya-faint);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    user-select: none;
+    white-space: nowrap;
+  }
+
   .sidebar-foot {
     flex-shrink: 0;
     display: flex;

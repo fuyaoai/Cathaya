@@ -116,6 +116,10 @@ body {
   --cathaya-bg: #fafaf9;
   --cathaya-fg: #2c2c2c;
   --cathaya-muted: #6b6b6b;
+  /* faint = 最淡的辅助文字（版本号、字数统计、提示语）。
+     之前有 8 处代码在用 var(--cathaya-faint)，但一直没定义——
+     全都静默退化成继承色了，白搭。 */
+  --cathaya-faint: #9a9a9a;
   --cathaya-border: #e5e5e3;
   --cathaya-accent: #2e7d4f; /* 银杉绿 */
   /* 图谱分组色：主色之外再给 7 个，按文件夹给节点上色。
@@ -168,6 +172,7 @@ body {
   --cathaya-bg: #1c1c1c;
   --cathaya-fg: #e5e5e3;
   --cathaya-muted: #8a8a8a;
+  --cathaya-faint: #6a6a6a;
   --cathaya-border: #2e2e2e;
   --cathaya-accent: #5fb487;
   --cathaya-pal-2: #d99a5c;
