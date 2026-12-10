@@ -30,6 +30,7 @@ pub mod frontmatter;
 pub mod resolve;
 pub mod scope;
 pub mod search;
+pub mod wiki;
 
 /// 只接受我们能处理的文件，避免 Finder 里误拖个 .zip 进来。
 /// 文本类（md/txt）走 Markdown 编辑器；html/htm 走只读渲染；
