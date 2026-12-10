@@ -30,73 +30,104 @@ pub struct FileLink {
 /// 跳过：围栏代码块（``` 或 ~~~）、行内代码（`...`）。
 /// 目标里的 `#标题` 部分会被去掉（`[[笔记#小节]]` → `笔记`）。
 pub fn extract_wiki_links(content: &str) -> Vec<String> {
+    // 全程按 **char** 索引，不用字节索引。
+    //
+    // 上一版用 `content.as_bytes()` 遍历，被一个 1554 字节的文件打穿了：
+    // i 走到末尾时 `bytes[i]` 越界 panic，而这个 panic 在 tokio worker 上、
+    // 没人接，直接把整个 app 带崩（2026-12-10 作者实测「打开就意外退出」）。
+    // 另外字节索引在多字节 UTF-8 里还会踩「not a char boundary」。
+    // 换 char 之后这两类问题在类型层面就不存在了。
     let mut out: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let bytes = content.as_bytes();
+    let chars: Vec<char> = content.chars().collect();
+    let n = chars.len();
     let mut i = 0usize;
+    let mut fence: Option<char> = None;
+    let mut at_line_start = true;
 
-    // 当前是否在代码块内，以及代码块的围栏标记（``` 或 ~~~）
-    let mut fence: Option<&[u8]> = None;
+    while i < n {
+        let c = chars[i];
 
-    while i < bytes.len() {
-        // 行首判断围栏
-        let at_line_start = i == 0 || bytes[i - 1] == b'\n';
+        // 行首：看是不是代码块围栏（``` 或 ~~~）
         if at_line_start {
-            let rest = &content[i..];
-            let trimmed = rest.trim_start_matches(' ');
-            for marker in ["```", "~~~"] {
-                if trimmed.starts_with(marker) {
-                    let m = marker.as_bytes();
-                    match fence {
-                        Some(open) if open == m => fence = None,
-                        None => fence = Some(m),
-                        _ => {}
-                    }
-                    // 跳过整行
-                    i += rest.find('\n').map(|p| p + 1).unwrap_or(rest.len());
-                    continue;
+            let mut k = i;
+            while k < n && (chars[k] == ' ' || chars[k] == '\t') {
+                k += 1;
+            }
+            let mut marker: Option<char> = None;
+            if k + 2 < n {
+                if chars[k] == '`' && chars[k + 1] == '`' && chars[k + 2] == '`' {
+                    marker = Some('`');
+                } else if chars[k] == '~' && chars[k + 1] == '~' && chars[k + 2] == '~' {
+                    marker = Some('~');
                 }
+            }
+            if let Some(m) = marker {
+                match fence {
+                    Some(open) if open == m => fence = None,
+                    None => fence = Some(m),
+                    _ => {}
+                }
+                // 整行跳过
+                while i < n && chars[i] != '\n' {
+                    i += 1;
+                }
+                if i < n {
+                    i += 1;
+                }
+                at_line_start = true;
+                continue;
             }
         }
 
-        // 代码块内一律不解析
+        // 代码块内不解析
         if fence.is_some() {
+            at_line_start = c == '\n';
             i += 1;
             continue;
         }
 
-        // 行内代码：跳过到下一个反引号
-        if bytes[i] == b'`' {
+        // 行内代码：跳到配对的 `
+        if c == '`' {
             let mut j = i + 1;
-            while j < bytes.len() && bytes[j] != b'`' {
-                if bytes[j] == b'\n' {
-                    break;
-                }
+            while j < n && chars[j] != '`' && chars[j] != '\n' {
                 j += 1;
             }
-            i = if j < bytes.len() && bytes[j] == b'`' { j + 1 } else { i + 1 };
+            i = if j < n && chars[j] == '`' { j + 1 } else { i + 1 };
+            at_line_start = false;
             continue;
         }
 
-        // 双链开始
-        if i + 1 < bytes.len() && bytes[i] == b'[' && bytes[i + 1] == b'[' {
-            let start = i + 2;
-            if let Some(rel_end) = content[start..].find("]]") {
-                let inner = &content[start..start + rel_end];
-                // 目标 | 别名
+        // 双链
+        if c == '[' && i + 1 < n && chars[i + 1] == '[' {
+            let mut j = i + 2;
+            let mut close: Option<usize> = None;
+            while j + 1 < n {
+                if chars[j] == ']' && chars[j + 1] == ']' {
+                    close = Some(j);
+                    break;
+                }
+                if chars[j] == '\n' {
+                    break; // 双链不跨行
+                }
+                j += 1;
+            }
+            if let Some(k) = close {
+                let inner: String = chars[i + 2..k].iter().collect();
                 let target = inner.split('|').next().unwrap_or("").trim();
-                // 去掉 #小节 部分
                 let target = target.split('#').next().unwrap_or("").trim();
                 if !target.is_empty() && !target.contains(['[', ']', '\n']) {
                     if seen.insert(target.to_string()) {
                         out.push(target.to_string());
                     }
                 }
-                i = start + rel_end + 2;
+                i = k + 2;
+                at_line_start = false;
                 continue;
             }
         }
 
+        at_line_start = c == '\n';
         i += 1;
     }
 
@@ -218,6 +249,29 @@ mod tests {
     #[test]
     fn ignores_empty_and_malformed() {
         assert!(extract_wiki_links("[[]] [[   ]] [[未闭合").is_empty());
+    }
+
+    #[test]
+    fn survives_multibyte_and_edges() {
+        // 上一版在这里 panic 过：字节索引走到末尾越界
+        let cases = [
+            "",
+            "中",
+            "结尾是围栏\n```",
+            "结尾是反引号`",
+            "未闭合 [[链接",
+            "[[a]]   ",
+            "```\n[[code]]\n```",
+            "中文 [[目标]] 中文",
+            "[[中文目标|中文别名]]",
+            "emoji 👨‍👩‍👧‍👦 [[目标]]",
+            &"很长".repeat(800),
+        ];
+        for c in cases {
+            let _ = extract_wiki_links(c); // 只要不 panic 就算过
+        }
+        assert_eq!(extract_wiki_links("中文 [[目标]] 中文"), vec!["目标"]);
+        assert_eq!(extract_wiki_links("结尾是围栏\n```"), Vec::<String>::new());
     }
 
     #[test]
