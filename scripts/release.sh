@@ -3,12 +3,18 @@
 # 发一个版本。一条命令做完：改版本号 → 提交 → 打 tag → 构建 → 打 dmg → 发 GitHub Release。
 #
 # 用法：
-#   scripts/release.sh patch          # 0.2.0 → 0.2.1  ← 默认用这个
-#   scripts/release.sh minor          # 0.2.1 → 0.3.0  ← 只在有实质新功能时
-#   scripts/release.sh 0.5.0          # 发一个具体版本
+#   scripts/release.sh patch                      # 0.5.1 → 0.5.2  ← 99% 的情况用这个
+#   scripts/release.sh minor --confirmed          # 0.5.1 → 0.6.0  ← 大改动才用，需显式确认
+#   scripts/release.sh 0.6.0 --confirmed          # 发一个具体版本
 #
 # 作者 2026-12-09 定：**默认 patch**。小改动别去动中间的版本号，
 # minor 留给「用户能明显感觉到多了一个能力」的版本。
+#
+# 作者 2026-12-10 再次收窄（因为我一天里连升了两次 minor）：
+#   「绝大部分改动优化都只改第三位，持续更就可以了；中间第二位数字
+#     尽量谨慎一点，比较大的改动才更。」
+# 所以 minor / major 现在必须显式带 --confirmed 才放行——防止我下次
+# 又自己主观判断「这个算大改动」就升了中位号。
 #
 # 发之前必须先在 CHANGELOG.md 里写好 `## [x.y.z] — 日期` 那一节——
 # 版本说明是给人看的，不该由脚本从 commit message 拼出来。
@@ -31,6 +37,20 @@ blue()  { printf '\033[34m%s\033[0m\n' "$*"; }
 
 # ---------- 1. 解析版本号 ----------
 CURRENT=$(python3 -c "import json;print(json.load(open('package.json'))['version'])")
+
+# 防呆：minor / major 是结构性的，不能顺手升
+if [ "${1:-}" = "minor" ] || [ "${1:-}" = "major" ]; then
+  if [ "${2:-}" != "--confirmed" ]; then
+    red "⛔ 拒绝升 ${1}：中间那位数字要谨慎。"
+    echo
+    echo "   默认请用 patch（第三位递增），绝大多数改动都该这么发："
+    echo "     scripts/release.sh patch"
+    echo
+    echo "   确实是大改动、想升 ${1} 的话，显式确认："
+    echo "     scripts/release.sh ${1} --confirmed"
+    exit 1
+  fi
+fi
 
 case "${1:-}" in
   patch|minor|major)
