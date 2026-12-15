@@ -164,9 +164,47 @@ async function switchSingleTabTo(path: string): Promise<string> {
 }
 
 /**
+ * 单文件模式下「新建文档」：把唯一那个标签就地重置成空白草稿。
+ *
+ * 2026-12-15 修：之前单文件模式下**所有**「新建」入口都点不动。新建走的是
+ * `newTab(null, { pendingDir })`——path 是 null，而守卫只处理了「有 path 就
+ * switchSingleTabTo」，没有 else 分支，于是函数什么也没做就返回了当前标签。
+ * 顶栏 ＋ / ⌘N / 文件夹右键「新建文件」/ 欢迎页主按钮全走这条路，一起哑掉。
+ *
+ * 语义和 switchSingleTabTo 对齐：先把当前文件的改动落盘，再把标签改成草稿
+ *（path = null + pendingDir），initFileSync 的 effect 看到 path 变了会自动
+ * 切到草稿态。
+ */
+async function switchSingleTabToDraft(pendingDir: string): Promise<void> {
+  const tab = getActiveTab() ?? tabs.list[0];
+  if (!tab) return;
+
+  // 先落盘再改状态（同 switchSingleTabTo）。
+  // 草稿的 tab.dirty 一直是 false（setTabDirty 对 draft 早退），所以对草稿
+  // 不能只靠 tab.dirty 判断——直接调，flushSave 内部对干净的草稿本就是 no-op。
+  if (flushSave && (tab.dirty || tab.path === null)) {
+    await flushSave();
+  }
+  // 落盘失败（磁盘满/没权限）：tab.dirty 还亮着，内容只在内存里。
+  // 这时候重置标签等于把用户刚打的字丢掉——宁可这次新建不生效。
+  if (tab.dirty) return;
+
+  // 多标签模式下开过好几个、然后才关掉开关的情况：顺手收敛成一个
+  if (tabs.list.length > 1) {
+    tabs.list = [tab];
+  }
+  tab.path = null;
+  tab.title = "未命名";
+  tab.pendingDir = pendingDir;
+  tab.dirty = false;
+  tabs.activeId = tab.id;
+}
+
+/**
  * 新建空白标签
  *
- * 单文件模式下这个函数**不会真的新建**：已经有标签就复用那一个。
+ * 单文件模式下这个函数**不会真的新建**：已经有标签就复用那一个
+ *（新建文档 = 复用那个标签并就地重置为草稿，见 switchSingleTabToDraft）。
  * 守卫放在这里而不是每个调用点，是因为调用点有 5 处（⌘T、标签栏的 +、
  * 命令面板、两个「在新标签页打开」菜单项），漏一个就会在单文件模式下
  * 冒出第二个标签。启动时那次调用（列表为空）不受影响。
@@ -179,6 +217,7 @@ export function newTab(
     const current = getActiveTab() ?? tabs.list[0];
     tabs.activeId = current.id;
     if (path) void switchSingleTabTo(path);
+    else if (opts.pendingDir) void switchSingleTabToDraft(opts.pendingDir);
     return current.id;
   }
   const name = path ? path.split("/").pop() || path : "未命名";
