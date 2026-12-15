@@ -6,12 +6,12 @@
   import {
     tabs,
     activateTab,
-    newTab,
     closeTab,
     closeOtherTabs,
     closeTabsToTheRight,
     reorderTabs,
   } from "../stores/tabs.svelte";
+  import { createAndOpenNewFile } from "../newFile";
   import ContextMenu from "../sidebar/ContextMenu.svelte";
   import type { MenuItem } from "../sidebar/menu";
   import Tab from "./Tab.svelte";
@@ -131,7 +131,7 @@
       </div>
     {/each}
   </div>
-  <button class="new-tab" onclick={() => newTab()} title="⌘T 新建标签">
+  <button class="new-tab" onclick={() => void createAndOpenNewFile()} title="⌘T 新建标签">
     <Icon name="plus" size={14} />
   </button>
 </div>

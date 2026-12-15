@@ -5,7 +5,6 @@
 -->
 <script lang="ts">
   import {
-    newTab,
     closeOtherTabs,
     closeTab,
     tabs,
@@ -13,6 +12,7 @@
   import { toggleSidebar } from "../stores/sidebar.svelte";
   import { settings, toggleSetting } from "../stores/settings.svelte";
   import { toggleZen, zen } from "../stores/zen.svelte";
+  import { createAndOpenNewFile } from "../newFile";
   import OverlayShell from "../ui/OverlayShell.svelte";
 
   let {
@@ -51,7 +51,8 @@
             id: "new-tab",
             label: "新建标签",
             shortcut: "⌘T",
-            action: () => newTab(),
+            // 直接给一个能打字的草稿（和顶栏 ＋ 一样），而不是一张欢迎页
+            action: () => void createAndOpenNewFile(),
           },
           {
             id: "close-tab",
