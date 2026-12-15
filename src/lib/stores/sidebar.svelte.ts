@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { SvelteMap } from "svelte/reactivity";
 
 // ===== 数据结构 =====
 
@@ -66,6 +67,7 @@ export const sidebar = $state<{
   recent: RecentFile[];
   /** 已加载的目录内容（响应式缓存，供 FolderTree 拉平 + 虚拟滚动用） */
   dirListings: Map<string, DirListing>;
+
   /** 正在加载的目录（去重用） */
   loadingDirs: Set<string>;
   /** 当前文件夹区的拉平路径列表（供 ⌘A 全选用） */
@@ -79,7 +81,9 @@ export const sidebar = $state<{
   folders: [],
   expanded: new Set(),
   recent: [],
-  dirListings: new Map(),
+  // SvelteMap（不是原生 Map）：`.set()` 要能触发响应式重算。
+  // 2026-12-15 换的——之前是普通 Map，见 ensureDirLoaded 里的注释。
+  dirListings: new SvelteMap(),
   loadingDirs: new Set(),
   folderFlatPaths: [],
 });
@@ -133,12 +137,9 @@ async function loadPersistedState(): Promise<void> {
       sidebar.splitRatio = clampSplit(ui.splitRatio ?? 0.4);
       sidebar.width = clampWidth(ui.width ?? 280);
       if (ui.expanded?.length) {
-        // ⚠️ 顺序不能反：**先把目录内容读进来，再标记展开**。
-        //
-        // 原因：`sidebar.dirListings` 是普通 Map（不是 SvelteMap），`.set()` 不会
-        // 触发响应式重算。如果先设 expanded，树会按「空目录」渲染一次，
-        // 之后内容到了也不会重画——用户看到的就是「展开了但里面什么都没有」。
-        // （toggleExpanded 里也是同样的顺序：await ensureDirLoaded 之后才改 expanded。）
+        // 顺序：先把目录内容读进来，再标记展开。
+        // （现在 dirListings 是 SvelteMap，顺序反了也不会再「展开了但空的」，
+        //   但这个顺序本身没错，留着。）
         await Promise.all(ui.expanded.map((p) => ensureDirLoaded(p)));
         sidebar.expanded = new Set(ui.expanded);
       }
@@ -454,13 +455,21 @@ export async function ensureDirLoaded(path: string): Promise<void> {
   }
 }
 
+/**
+ * 失效某个目录的缓存，让下一次 ensureDirLoaded 重新读盘。
+ *
+ * ⚠️ 只删 dirCache，**不删 sidebar.dirListings**（stale-while-revalidate）。
+ * 2026-12-15 改的。之前两边一起删，结果：新建/删除/改名后
+ *   ① 树立刻空一帧（目录内容被删了）→ 用户看到「卡一下」；
+ *   ② 重读回来的新区目 .set() 进普通 Map 不触发响应式 → 树再也不更新，
+ *      得手动折叠再展开才显示。
+ * 现在：旧内容留在屏幕上直到新区目回来，`.set()` 进 SvelteMap 直接就地刷新。
+ */
 export function invalidateDirCache(path?: string): void {
   if (path) {
     dirCache.delete(path);
-    sidebar.dirListings.delete(path);
   } else {
     dirCache.clear();
-    sidebar.dirListings.clear();
   }
 }
 

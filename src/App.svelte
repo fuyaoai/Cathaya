@@ -369,7 +369,7 @@
     pickOpenFolder: () => void pickAndAddFolder(),
     save: () => void saveFile(),
     findInDoc: showDocSearch,
-    newTab: () => newTab(),
+    newTab: () => void createAndOpenNewFile(),
     closeActiveTab: () => void closeActiveTabAction(),
   };
 
