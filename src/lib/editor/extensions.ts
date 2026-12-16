@@ -36,6 +36,24 @@ import { WikiLinkDecoration } from "./wikiLinkDecoration";
  */
 function createImageNode(docPath: () => string | null) {
   return Image.extend({
+    addStorage() {
+      return {
+        markdown: {
+          // 图片是**块级**节点：prosemirror-markdown 默认的 image 序列化器
+          // 不调 closeBlock，紧跟的段落会被写到同一行（`![](a.png)正文`）——
+          // 下次解析图就变成段落里的内联图了。补上 closeBlock 才和原文一致。
+          serialize(state: any, node: any) {
+            const src = String(node.attrs.src ?? "").replace(/[()]/g, "\\$&");
+            const alt = state.esc(node.attrs.alt ?? "");
+            const title = node.attrs.title
+              ? ` "${String(node.attrs.title).replace(/"/g, '\\"')}"`
+              : "";
+            state.write(`![${alt}](${src}${title})`);
+            state.closeBlock(node);
+          },
+        },
+      };
+    },
     addAttributes() {
       return {
         ...this.parent?.(),
