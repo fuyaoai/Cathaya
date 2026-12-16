@@ -115,4 +115,11 @@ describe("编辑器里的图片（集成）", () => {
     expect(ed.getHTML()).toContain('src="https://e.com/a.png"');
     ed.destroy();
   });
+
+  it("图片块和紧跟的段落之间保留空行（否则下次解析图变内联图）", () => {
+    const ed = makeEditor(DOC);
+    ed.commands.setContent("![封面](图/a.png)\n\n正文一段。", { emitUpdate: false });
+    expect(editorToMarkdown(ed)).toBe("![封面](图/a.png)\n\n正文一段。");
+    ed.destroy();
+  });
 });
