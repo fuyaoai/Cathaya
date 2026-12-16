@@ -345,7 +345,7 @@ dependencies = [
 
 [[package]]
 name = "cathaya"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "cathaya-core",
  "notify",
