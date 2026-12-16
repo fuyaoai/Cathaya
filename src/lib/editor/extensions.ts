@@ -26,11 +26,36 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { common, createLowlight } from "lowlight";
 
 import { MarkdownExtension } from "./markdown";
+import { decodeImageSrc, toImageUrl } from "./imageAssets";
 import { SearchHighlight } from "./searchHighlight";
 import { WikiLinkDecoration } from "./wikiLinkDecoration";
 
-export function createExtensions(opts: { largeDoc?: boolean } = {}): Extensions {
+/**
+ * 图片节点：attrs.src 存原文（相对路径），渲染时才解析成 asset:// URL。
+ * 见 imageAssets.ts —— 存原文是为了保存时不把运行时 URL 写进用户文件。
+ */
+function createImageNode(docPath: () => string | null) {
+  return Image.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        src: {
+          default: null,
+          parseHTML: (el: HTMLElement) => decodeImageSrc(el.getAttribute("src") ?? ""),
+          renderHTML: (attrs: Record<string, unknown>) => ({
+            src: toImageUrl(String(attrs.src ?? ""), docPath()),
+          }),
+        },
+      };
+    },
+  });
+}
+
+export function createExtensions(
+  opts: { largeDoc?: boolean; docPath?: () => string | null } = {},
+): Extensions {
   const { largeDoc = false } = opts;
+  const docPath = opts.docPath ?? (() => null);
   return [
     MarkdownExtension,
     // 页面内搜索（⌘F）的高亮。纯 Decoration，不进文档也不进历史，
@@ -49,7 +74,7 @@ export function createExtensions(opts: { largeDoc?: boolean } = {}): Extensions 
     ...(largeDoc ? [] : [Typography]),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Image,
+    createImageNode(docPath),
     Highlight,
     Subscript,
     Superscript,
