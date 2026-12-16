@@ -10,6 +10,25 @@
 
 ---
 
+## [0.5.4] — 2026-12-16
+
+### 修复
+
+- **Markdown 正文里的图片不显示（只剩一个碎图）。** 文档里的图片写的是相对
+  路径（`![](图/1214-TP4/output/01-cover.png)`，相对当前 .md 所在目录），
+  可 webview 的 origin 是 app 自己（tauri://localhost / dev 的 127.0.0.1:1420），
+  相对路径被解析到 app 根目录 → 永远加载不到。HTML 阅读器早就把相对路径重写
+  成 asset:// 了，Markdown 这边漏了。现在图片节点在渲染时解析成本地文件 URL
+  （`asset://`，和 HTML/PDF 阅读器同一条路）：支持 `../`、`/` 开头的绝对路径、
+  `file://`、被 markdown-it percent-encode 过的中文路径；外链 / `data:` /
+  `asset:` 不动。新增 `imageAssets.test.svelte.ts` 15 条测试。
+- **顺带修好：读进来再保存，图片链接里的中文会被 percent-encode**
+  （`图/` → `%E5%9B%BE/`）——markdown-it 解析时就编码了。现在解析节点 attr
+  时 decode 回原文，往返和原文件一致。节点 attr 里存的也仍是**原文相对路径**，
+  只在渲染那一刻换 URL，保存绝不会把 `asset://` 写进用户文档。
+
+---
+
 ## [0.5.3] — 2026-12-15
 
 ### 修复

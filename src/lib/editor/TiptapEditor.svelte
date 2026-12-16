@@ -66,7 +66,8 @@
   function createEditor(large: boolean): Editor {
     return new Editor({
       element,
-      extensions: createExtensions({ largeDoc: large }),
+      // docPath 给图片节点用：相对路径要相对「当前文档所在目录」解析
+      extensions: createExtensions({ largeDoc: large, docPath: () => currentFile.path }),
       content: "",
       // 草稿（新建）不抢焦点：焦点该落在标题行上，让用户先写标题。
       // 打开已有文件才把光标放到正文末尾。
