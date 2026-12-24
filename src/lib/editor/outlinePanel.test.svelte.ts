@@ -137,3 +137,42 @@ it("标题里的行内记号不显示成源码", () => {
   const link = target.querySelector(".outline-link") as HTMLButtonElement;
   expect(link.textContent?.trim()).toBe("粗体 与 代码");
 });
+
+it("标题含字面 ~ / * / _斜体_ / 行内代码 * / 括号 URL 时仍能跳转", () => {
+  stubScroll();
+  const md = [
+    "# 开头",
+    "",
+    "## 打开 ~/Library 目录",
+    "",
+    "## 关于 * 的用法",
+    "",
+    "## _斜体_ 与 `a*b`",
+    "",
+    "## [链接](https://x.com/(y)) 说明",
+  ].join("\n");
+  editor = makeEditor(md);
+  const target = renderPanel(md);
+  const buttons = [...target.querySelectorAll(".outline-link")] as HTMLButtonElement[];
+
+  // 显示文字必须和编辑器里的标题一致（不再被剥成失真文字）
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+    "开头",
+    "打开 ~/Library 目录",
+    "关于 * 的用法",
+    "斜体 与 a*b",
+    "链接 说明",
+  ]);
+
+  // 逐个点，必须都滚到对应标题（修复前这里静默不跳）
+  buttons.forEach((b) => b.click());
+  flushSync();
+  expect(scrolled.map((s) => s.el.tagName)).toEqual(["H1", "H2", "H2", "H2", "H2"]);
+  expect(scrolled.map((s) => s.el.textContent)).toEqual([
+    "开头",
+    "打开 ~/Library 目录",
+    "关于 * 的用法",
+    "斜体 与 a*b",
+    "链接 说明",
+  ]);
+});

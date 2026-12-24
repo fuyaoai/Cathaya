@@ -256,10 +256,7 @@
   );
 
   // ===== 右侧文档大纲 =====
-  //
-  // 只在 Markdown 标签里可用（HTML/PDF/欢迎页没有可跳转的标题）。展开状态
-  // 只放内存：作者没要求记住，重启默认关——一个默认不出现的面板，不该自己
-  // 变成常驻。
+  // 只在 Markdown 标签里可用（HTML/PDF/欢迎页没有可跳转的标题）；展开态仅内存，重启默认关。
   let outlineVisible = $state(false);
   let canShowOutline = $derived(
     Boolean(activeTab?.path) && !isHtmlFile && !isPdfFile && !missingFile.path,
@@ -700,7 +697,6 @@
         </div>
       {/if}
 
-      <!-- 右侧文档大纲。只在 Markdown 标签里出现，不占位、不挡正文 -->
       {#if outlineVisible && canShowOutline}
         <OutlinePanel
           markdown={currentFile.dirty ?? currentFile.content}
@@ -813,9 +809,7 @@
   .cathaya-shell.zen .content-actions,
   .cathaya-shell.zen .content-status,
   .cathaya-shell.zen :global(.tab-bar),
-  /* 大纲也收：沉浸里只剩光标和文字，而且 ⋯ 菜单在沉浸里是藏起来的，
-     留着面板就成了一个没法关的东西。隐藏不动 outlineVisible 状态，
-     退出沉浸原样回来（和侧边栏同一套做法）。 */
+  /* 大纲也收：沉浸里 ⋯ 菜单藏着，留着面板就成了关不掉的东西；退出沉浸原样回来 */
   .cathaya-shell.zen :global(.outline-panel) {
     display: none;
   }
@@ -1021,14 +1015,11 @@
     position: relative;
   }
 
-  /* 只有大纲面板在场时才把内容区改成 flex 行（正文让出 220px）。
-     默认保持块级布局不动：欢迎页 / HTML / PDF 的根节点都是块级满宽，
-     无端改成 flex 子项会让它们缩到内容宽。 */
+  /* 大纲在场时正文让出 220px；默认保持块级布局（欢迎页/HTML/PDF 根节点满宽，改 flex 会缩到内容宽）。
+     正文 flex 子项 min-width 默认 auto，长代码行会把面板挤出窗口，故置 0。 */
   .cathaya-content.has-outline {
     display: flex;
   }
-
-  /* 正文让位时 flex 子项的 min-width 默认是 auto，长代码行会把面板挤出窗口 */
   :global(.cathaya-content.has-outline .cathaya-editor) {
     min-width: 0;
   }

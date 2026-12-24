@@ -85,6 +85,23 @@ it("行内 markdown 记号净化成纯文字（和编辑器里的标题文字对
   ]);
 });
 
+it("字面 * ~ _ 与括号型 URL 不被误剥（显示文字与编辑器 textContent 对齐）", () => {
+  const md = [
+    "## 打开 ~/Library 目录",
+    "## 关于 * 的用法",
+    "## _斜体_ 与 __粗体__",
+    "## 使用 `a*b` 函数",
+    "## [链接](https://x.com/(y)) 说明",
+  ].join("\n");
+  expect(extractOutline(md).map((e) => e.text)).toEqual([
+    "打开 ~/Library 目录",
+    "关于 * 的用法",
+    "斜体 与 粗体",
+    "使用 a*b 函数",
+    "链接 说明",
+  ]);
+});
+
 it("headingJumpPositions 与 extractOutline 逐个对齐（点哪个跳哪个）", () => {
   const md = [
     "# 开头",
