@@ -55,6 +55,7 @@
     doRename,
     doTrash,
   } from "./fileops";
+  import { doDragMoveTo } from "./dragMove";
 
   const ROW_HEIGHT = 28;
 
@@ -223,6 +224,56 @@
     ]);
   }
 
+  // ===== 侧边栏内拖拽移动（PRD §3.1.3-A ②）=====
+  //
+  // 只用 HTML5 拖拽事件 + 组件内状态，不落全局监听：
+  // - `dragFrom` 只在 dragstart 里写，所以「从访达拖文件进来」永远命中不了落点
+  //   逻辑（那种拖拽交给 fileopen.ts 的窗口级 drop，不能被这里吞掉）。
+  // - 落点判定是纯函数 planSidebarMove（dragMove.ts），这里只管事件和高亮。
+  // - 顶层导入文件夹不可拖：拖它等于改导入清单，语义超出「移动」。
+  let dragFrom = $state<string | null>(null);
+  let dropTarget = $state<string | null>(null);
+
+  function canDragRow(item: FlatRow): boolean {
+    return !item.isTopLevel && !item.path.startsWith("__");
+  }
+
+  function onDragStart(e: DragEvent, path: string) {
+    dragFrom = path;
+    dropTarget = null;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      // 自定义类型：只给同应用内的落点认。不写 text/plain，
+      // 免得拖到别的 app 里变成一段没用的路径文本。
+      e.dataTransfer.setData("application/x-cathaya-sidebar", path);
+    }
+  }
+
+  function onDragOverDir(e: DragEvent, dirPath: string) {
+    if (!dragFrom) return; // 外部拖拽（访达文件）不拦
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dropTarget = dirPath;
+  }
+
+  function onDragLeaveDir(dirPath: string) {
+    if (dropTarget === dirPath) dropTarget = null;
+  }
+
+  function endDrag() {
+    dragFrom = null;
+    dropTarget = null;
+  }
+
+  async function onDropDir(e: DragEvent, targetDir: string) {
+    const from = dragFrom;
+    // 外部拖拽（访达里的文件）不拦：那种拖拽归窗口级的文件拖入处理
+    if (!from) return;
+    e.preventDefault();
+    endDrag();
+    await doDragMoveTo(from, targetDir);
+  }
+
   // ===== 键盘 =====
 
   function entryKeydown(e: KeyboardEvent, path: string, canDelete: boolean) {
@@ -363,6 +414,7 @@
             class="root-header"
             class:selected
             class:current-file={isCurrentFile}
+            class:drop-target={dropTarget === item.path}
             style="padding-left: 0.5rem;"
             onclick={(e) => {
               if (selection.folders.mode) {
@@ -375,6 +427,9 @@
             }}
             oncontextmenu={(e) => topFolderMenu(e, item.path)}
             onkeydown={(e) => entryKeydown(e, item.path, false)}
+            ondragover={(e) => onDragOverDir(e, item.path)}
+            ondragleave={() => onDragLeaveDir(item.path)}
+            ondrop={(e) => void onDropDir(e, item.path)}
             title={item.path}
           >
             {#if selection.folders.mode}
@@ -423,6 +478,8 @@
             class:current-file={isCurrentFile}
             class:on-path={isOnPath}
             class:loop={item.linkLoop}
+            class:drop-target={dropTarget === item.path}
+            draggable={canDragRow(item)}
             style="padding-left: calc(0.5rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
@@ -434,6 +491,11 @@
             }}
             oncontextmenu={(e) => subFolderMenu(e, item.path)}
             onkeydown={(e) => entryKeydown(e, item.path, true)}
+            ondragstart={(e) => onDragStart(e, item.path)}
+            ondragover={(e) => onDragOverDir(e, item.path)}
+            ondragleave={() => onDragLeaveDir(item.path)}
+            ondrop={(e) => void onDropDir(e, item.path)}
+            ondragend={endDrag}
             title={item.path}
           >
             {#if selection.folders.mode}
@@ -484,6 +546,7 @@
             class:selected
             class:current-file={isCurrentFile}
             class:broken={item.linkBroken}
+            draggable={canDragRow(item)}
             style="padding-left: calc(0.5rem + {indent}rem);"
             onclick={(e) => {
               if (selection.folders.mode) {
@@ -500,6 +563,8 @@
             }}
             oncontextmenu={(e) => fileMenu(e, item.path)}
             onkeydown={(e) => entryKeydown(e, item.path, true)}
+            ondragstart={(e) => onDragStart(e, item.path)}
+            ondragend={endDrag}
             title={item.path}
           >
             {#if selection.folders.mode}
@@ -630,6 +695,22 @@
 
   .entry.on-path .name {
     font-weight: 600;
+  }
+
+  /* 拖拽落点高亮（PRD §3.1.3-A ②）：用现有的 selection/accent 变量，
+     不引新颜色。虚线框比实心底更明确——它表达的是「松手会落到这里」，
+     不是「这个文件夹被选中了」。 */
+  .entry.drop-target,
+  .root-header.drop-target {
+    background: var(--cathaya-selection);
+    outline: 1.5px dashed var(--cathaya-accent);
+    outline-offset: -1.5px;
+  }
+
+  /* WKWebView 里 <button draggable="true"> 不会自己开始拖拽，
+     要显式声明（TabBar 用的是 div，没这个坑）。 */
+  .entry[draggable="true"] {
+    -webkit-user-drag: element;
   }
 
   /* 图标槽：固定宽度 + 居中，让文件夹图标与文件图标在同一垂直线上，
