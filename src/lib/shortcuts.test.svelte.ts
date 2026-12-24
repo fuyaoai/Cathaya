@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { onGlobalKeydown, type ShortcutActions } from "./shortcuts";
-import { settings, stepFontScale } from "./stores/settings.svelte";
+import { settings, stepFontScale, type FontScale } from "./stores/settings.svelte";
 
 // 字号分支不触碰 actions，只用到 settingsOpen
 const actions = {
@@ -34,6 +34,11 @@ describe("字号缩放快捷键", () => {
     expect(stepFontScale("large", 1)).toBe("large");
     expect(stepFontScale("medium", 1)).toBe("large");
     expect(stepFontScale("medium", -1)).toBe("small");
+  });
+
+  it("stepFontScale 非法档位落回中号", () => {
+    expect(stepFontScale("bogus" as FontScale, 1)).toBe("medium");
+    expect(stepFontScale("bogus" as FontScale, -1)).toBe("medium");
   });
 
   it("⌘= / ⌘+ 放大，⌘- 缩小，⌘0 回中号，且都拦掉默认行为", () => {

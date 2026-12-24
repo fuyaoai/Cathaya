@@ -89,6 +89,8 @@ export const FONT_SCALE_ORDER: FontScale[] = ["small", "medium", "large"];
 /** 按方向步进字号档位：到端点就停住，不环绕（⌘+ / ⌘- 连按不会跳回最小） */
 export function stepFontScale(current: FontScale, delta: 1 | -1): FontScale {
   const i = FONT_SCALE_ORDER.indexOf(current);
+  // 非法值（老配置/手改 settings.json）统一落回中号，别因为 -1 索引飘到 small
+  if (i < 0) return "medium";
   const next = Math.min(FONT_SCALE_ORDER.length - 1, Math.max(0, i + delta));
   return FONT_SCALE_ORDER[next];
 }
