@@ -176,3 +176,32 @@ it("标题含字面 ~ / * / _斜体_ / 行内代码 * / 括号 URL 时仍能跳�
     "链接 说明",
   ]);
 });
+
+it("setext 标题在前（两边序列错位）时，点第 2 项落到「二级 B」而非「二级 A」", () => {
+  stubScroll();
+  // outline 不识别 setext，编辑器识别 → 面板少一项，index 与文档错位
+  const md = ["Setext 大标题", "==========", "", "## 二级 A", "", "## 二级 B"].join("\n");
+  editor = makeEditor(md);
+  const target = renderPanel(md);
+  const buttons = [...target.querySelectorAll(".outline-link")] as HTMLButtonElement[];
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual(["二级 A", "二级 B"]);
+
+  buttons[1].click();
+  flushSync();
+  expect(scrolled.map((s) => s.el.textContent)).toEqual(["二级 B"]);
+});
+
+it("引用块内标题在前（两边序列错位）时，点「正文标题」落到正文 H1", () => {
+  stubScroll();
+  // outline 不算 `> #`，编辑器算 → 面板少一项，index 与文档错位
+  const md = ["> # 引用内标题", "", "# 正文标题", "", "## 二级"].join("\n");
+  editor = makeEditor(md);
+  const target = renderPanel(md);
+  const buttons = [...target.querySelectorAll(".outline-link")] as HTMLButtonElement[];
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual(["正文标题", "二级"]);
+
+  buttons[0].click();
+  flushSync();
+  expect(scrolled.map((s) => s.el.tagName)).toEqual(["H1"]);
+  expect(scrolled.map((s) => s.el.textContent)).toEqual(["正文标题"]);
+});

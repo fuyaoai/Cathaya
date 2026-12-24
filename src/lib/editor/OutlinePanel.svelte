@@ -14,10 +14,9 @@
   let { markdown, onClose }: { markdown: string; onClose: () => void } = $props();
   let entries = $derived(extractOutline(markdown));
 
-  // 主路径按「第 n 个标题」对齐（两边顺序一致）。对不上时——源码比文档旧
-  // （防抖窗口里刚敲的标题）、或 setext 标题——退回 level+文字找同名项。
-  // 注意别用「显示文字严格相等」当主门禁：显示文字是净化过的，和编辑器
-  // textContent 偶有不同（字面 * ~ _、括号型 URL），严格相等会静默不跳。
+  // 对齐优先级：index+level+文字（两边顺序一致）→ level+文字（setext / 引用块
+  // 内标题会让序列错位）→ index+level（源码比文档旧）。文字相等只作命中条件、
+  // 不单独当门禁：显示文字经 inlineText 净化，与编辑器 textContent 有过出入。
   function jump(index: number) {
     const editor = activeEditor.editor;
     const entry = entries[index];
@@ -25,9 +24,10 @@
     const heads = headingJumpPositions(editor.state.doc);
     const at = heads[index];
     const head =
-      at && at.level === entry.level
+      at && at.level === entry.level && at.text === entry.text
         ? at
-        : heads.find((h) => h.level === entry.level && h.text === entry.text);
+        : (heads.find((h) => h.level === entry.level && h.text === entry.text) ??
+          (at && at.level === entry.level ? at : undefined));
     if (!head) return;
     (editor.view.nodeDOM(head.pos) as HTMLElement | null)?.scrollIntoView({
       block: "start",
