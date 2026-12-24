@@ -206,7 +206,7 @@
     if (prev && cur !== prev) {
       removeFromRecent(prev);
       const stale = tabs.list.find((t) => t.path === prev);
-      if (stale && stale.id !== tabs.activeId) void closeTab(stale.id, { flush: false });
+      if (stale && stale.id !== tabs.activeId) void closeTab(stale.id, { flush: false, record: false });
     }
   });
 
@@ -665,9 +665,9 @@
             </div>
             <p class="welcome-shortcut">
               {#if settings.useTabs}
-                ⌘N 新建 · ⌘P 搜索 · ⌘T 新标签 · ⌘W 关闭 · ⌘⇧Z 沉浸 · ⌘1-9 切标签
+                ⌘N 新建 · ⌘P 搜索 · ⌘T 新标签 · ⌘W 关闭 · ⌘⇧T 重开 · ⌘⇧Z 沉浸 · ⌘1-9 切标签
               {:else}
-                ⌘N 新建 · ⌘P 搜索 · ⌘F 页面内查找 · ⌘⇧Z 沉浸 · ⌘\ 侧边栏 · ⌘, 设置
+                ⌘N 新建 · ⌘P 搜索 · ⌘F 页面内查找 · ⌘⇧T 重开 · ⌘⇧Z 沉浸 · ⌘\ 侧边栏 · ⌘, 设置
               {/if}
             </p>
           </div>

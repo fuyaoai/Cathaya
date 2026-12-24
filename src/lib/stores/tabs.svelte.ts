@@ -258,12 +258,14 @@ export function setTabPath(id: string, path: string, title: string): void {
  * @param opts.flush 传 false = 不要落盘，直接关。
  *   给 closeTabByPath 用：那条路径是「文件已经被删/进废纸篓了」才调的，
  *   这时候落盘会**把刚删掉的文件又写回来**。
+ * @param opts.record 传 false = 不记进「最近关闭」栈（⌘⇧T 用）。
+ *   给「文件已经不在了」的关闭路径用：重开这种标签只会得到一个打不开的标签。
  */
 export async function closeTab(
   id: string,
-  opts: { flush?: boolean } = {},
+  opts: { flush?: boolean; record?: boolean } = {},
 ): Promise<void> {
-  const { flush = true } = opts;
+  const { flush = true, record = true } = opts;
   const idx = tabs.list.findIndex((t) => t.id === id);
   if (idx < 0) return;
 
@@ -284,6 +286,8 @@ export async function closeTab(
     );
     if (!ok) return;
   }
+
+  if (record) recordClosedPath(tabs.list[freshIdx].path);
 
   const newList = tabs.list.filter((t) => t.id !== id);
   tabs.list = newList;
@@ -391,11 +395,58 @@ export function setTabDirty(path: string | null, dirty: boolean): void {
  * 文件被删掉（废纸篓 / 永久删除 / 被外部删除）→ 关标签
  *
  * 传 flush: false 是**必须的**：文件已经不在了，这时候落盘会把它又写回来。
+ * 同时 record: false——文件都没了，记进「最近关闭」栈只会在 ⌘⇧T 时开出幽灵标签。
  */
 export function closeTabByPath(path: string): void {
   const tab = tabs.list.find((t) => t.path === path);
   if (tab) {
-    void closeTab(tab.id, { flush: false });
+    void closeTab(tab.id, { flush: false, record: false });
+  }
+}
+
+// ===== 最近关闭（⌘⇧T）=====
+//
+// 内存态、**不落盘**：重启后是空栈——"最近关闭"本来就该跟着这次会话结束，
+// 存下来反而会在下次启动时诱使人重开一堆早就不看的文件。
+//
+// 压栈规则（作者没定，这里定死）：同一路径重复关闭时，先把栈里的旧位置摘掉
+// 再压栈顶。否则同一个文件会占掉好几格，⌘⇧T 要连按几次才轮到真正最近关的那个。
+// 栈上限 20：再深也没人翻，超限丢最旧。
+//
+// 哪些关闭会记账：只有 closeTab 的常规路径（⌘W / 标签的 × / 右键关闭）。
+// 「关闭其他」「关闭右侧全部」不记——那是清场动作，记一堆进去只会让 ⌘⇧T
+// 变成逐个恢复的啰嗦体验；文件已被删掉的关闭（closeTabByPath / 失效文件清理）
+// 也不记，重开只会得到一个打不开的标签。
+const MAX_RECENTLY_CLOSED = 20;
+let recentlyClosed: string[] = [];
+
+function recordClosedPath(path: string | null): void {
+  if (!path) return; // 草稿（还没落盘）没有可重开的路径
+  recentlyClosed = [path, ...recentlyClosed.filter((p) => p !== path)].slice(
+    0,
+    MAX_RECENTLY_CLOSED,
+  );
+}
+
+/**
+ * 重开最近关闭的标签（⌘⇧T，PRD §3.1.6）。
+ *
+ * - 多标签模式：按路径开标签；那个文件已经开着就激活它（等于"切回去"）。
+ * - 单文件模式：走 openFileInTab 的同一条路，把唯一那个标签切回该文件——
+ *   不会多出第二个标签，也不会掉进"一个标签都没有"的死状态。
+ * - 没有可重开的（栈空 / 文件已被删掉）：什么都不做，**不弹 toast**——
+ *   这是静默的"没东西可重开"，不是错误。
+ */
+export async function reopenClosedTab(): Promise<void> {
+  while (recentlyClosed.length > 0) {
+    const path = recentlyClosed[0];
+    recentlyClosed.shift();
+    // 关了之后又删掉的文件：丢掉这一条，别开一个打不开的标签。
+    // 探测失败按"存在"处理——不因为一次 IPC 抖动吞掉用户的重开意图。
+    const alive = await invoke<boolean>("file_exists", { path }).catch(() => true);
+    if (!alive) continue;
+    await openFileInTab(path);
+    return;
   }
 }
 

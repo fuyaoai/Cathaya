@@ -6,7 +6,7 @@
 //
 // 约定：处理完的分支一律 preventDefault + return；没处理的分支原样放行。
 import { settings, setSetting, stepFontScale } from "./stores/settings.svelte";
-import { tabs, activateTab } from "./stores/tabs.svelte";
+import { tabs, activateTab, reopenClosedTab } from "./stores/tabs.svelte";
 import { setZen, toggleZen, zen } from "./stores/zen.svelte";
 import { showToast } from "./stores/toast.svelte";
 
@@ -102,6 +102,16 @@ export function onGlobalKeydown(e: KeyboardEvent, a: ShortcutActions): void {
   if (cmd && e.key === "t" && !e.shiftKey) {
     e.preventDefault();
     if (settings.useTabs) a.newTab();
+    return;
+  }
+
+  // ⌘⇧T 重开最近关闭的标签。
+  // 跟 ⌘T 不同，这里**不**按 settings.useTabs 挡：单文件模式下重开是"把唯一
+  // 那个标签切回该文件"（reopenClosedTab 走 openFileInTab 的同一条路），
+  // 不是新建第二个标签。没有可重开的就静默不动。
+  if (cmd && e.shiftKey && (e.key === "T" || e.key === "t")) {
+    e.preventDefault();
+    void reopenClosedTab();
     return;
   }
 

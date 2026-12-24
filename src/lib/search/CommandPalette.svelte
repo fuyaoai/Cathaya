@@ -7,6 +7,7 @@
   import {
     closeOtherTabs,
     closeTab,
+    reopenClosedTab,
     tabs,
   } from "../stores/tabs.svelte";
   import { toggleSidebar } from "../stores/sidebar.svelte";
@@ -82,6 +83,13 @@
         },
       },
       ...tabCommands,
+      {
+        // 单文件模式下也能用（重开 = 把唯一那个标签切回那个文件），所以不放进 tabCommands
+        id: "reopen-closed",
+        label: "重开最近关闭的标签",
+        shortcut: "⌘⇧T",
+        action: () => void reopenClosedTab(),
+      },
       {
         id: "toggle-sidebar",
         label: "折叠/展开侧边栏",
