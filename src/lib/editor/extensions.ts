@@ -29,6 +29,7 @@ import { MarkdownExtension } from "./markdown";
 import { decodeImageSrc, toImageUrl } from "./imageAssets";
 import { SearchHighlight } from "./searchHighlight";
 import { WikiLinkDecoration } from "./wikiLinkDecoration";
+import { CodeCopy } from "./codeCopy";
 
 /**
  * 图片节点：attrs.src 存原文（相对路径），渲染时才解析成 asset:// URL。
@@ -81,6 +82,8 @@ export function createExtensions(
     SearchHighlight,
     // 双链高亮：纯 Decoration，不改文档结构（大文档也保留，只在有 [[ ]] 时干活）
     WikiLinkDecoration,
+    // 代码块复制按钮：纯 Decoration.widget，不进文档也不进 .md
+    CodeCopy,
     StarterKit.configure({
       // 大文档模式：启用 StarterKit 自带的普通 CodeBlock（无高亮），
       // 否则禁用（用下面带语法高亮的 CodeBlockLowlight）

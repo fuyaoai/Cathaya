@@ -5,7 +5,7 @@
 // 函数的分支列表，一目了然。
 //
 // 约定：处理完的分支一律 preventDefault + return；没处理的分支原样放行。
-import { settings } from "./stores/settings.svelte";
+import { settings, setSetting, stepFontScale } from "./stores/settings.svelte";
 import { tabs, activateTab } from "./stores/tabs.svelte";
 import { setZen, toggleZen, zen } from "./stores/zen.svelte";
 import { showToast } from "./stores/toast.svelte";
@@ -158,6 +158,25 @@ export function onGlobalKeydown(e: KeyboardEvent, a: ShortcutActions): void {
   if (cmd && e.key === "\\") {
     e.preventDefault();
     a.toggleSidebar();
+    return;
+  }
+
+  // ⌘+ / ⌘- / ⌘0 字号三档缩放。
+  // 字号设置本来只藏在设置面板的三格按钮里，阅读时想立刻放大要 ⌘, → 点 → Esc。
+  // ⌘= 和 ⌘⇧= 的键值分别是 "=" 和 "+"，两个都认；⌘0 回中号（macOS 通用约定）。
+  if (cmd && (e.key === "=" || e.key === "+")) {
+    e.preventDefault();
+    setSetting("fontScale", stepFontScale(settings.fontScale, 1));
+    return;
+  }
+  if (cmd && e.key === "-") {
+    e.preventDefault();
+    setSetting("fontScale", stepFontScale(settings.fontScale, -1));
+    return;
+  }
+  if (cmd && e.key === "0") {
+    e.preventDefault();
+    setSetting("fontScale", "medium");
     return;
   }
 

@@ -83,6 +83,16 @@ export const FONT_SCALE_BODY: Record<FontScale, number> = {
   large: 18,
 };
 
+/** 字号三档的顺序（⌘+ / ⌘- 步进用） */
+export const FONT_SCALE_ORDER: FontScale[] = ["small", "medium", "large"];
+
+/** 按方向步进字号档位：到端点就停住，不环绕（⌘+ / ⌘- 连按不会跳回最小） */
+export function stepFontScale(current: FontScale, delta: 1 | -1): FontScale {
+  const i = FONT_SCALE_ORDER.indexOf(current);
+  const next = Math.min(FONT_SCALE_ORDER.length - 1, Math.max(0, i + delta));
+  return FONT_SCALE_ORDER[next];
+}
+
 /** 每一档对应的正文行高。中文舒适区 1.8–1.9 */
 export const FONT_SCALE_LINE_HEIGHT: Record<FontScale, number> = {
   small: 1.8,

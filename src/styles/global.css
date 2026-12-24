@@ -387,6 +387,57 @@ input[type="checkbox"] {
   margin: 1.5em 0;
 }
 
+/* ===== 代码块 =====
+   2026-12-09 的排版提交（fd61ddb）只想改段落间距，却把 code / pre 规则连带删了：
+   代码块退化成浏览器默认 <pre>（无背景、无内边距、长行溢出、不横向滚动）。
+   按被删前的样子恢复，并加复制按钮样式（按钮由 codeCopy.ts 的 Decoration 挂上）。 */
+.ProseMirror code {
+  font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--cathaya-border);
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+.ProseMirror pre {
+  position: relative;
+  background: var(--cathaya-surface);
+  border: 1px solid var(--cathaya-border);
+  border-radius: 6px;
+  padding: 0.8em 4.5em 0.8em 1em; /* 右侧给复制按钮让位 */
+  overflow-x: auto;
+  margin: 0.8em 0;
+}
+.ProseMirror pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.9em;
+}
+.ProseMirror .code-copy-btn {
+  position: absolute;
+  top: 0.4em;
+  right: 0.45em;
+  padding: 0.15em 0.55em;
+  font-family: inherit;
+  font-size: var(--cathaya-fs-11);
+  color: var(--cathaya-muted);
+  background: var(--cathaya-bg);
+  border: 1px solid var(--cathaya-border);
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0.55;
+  user-select: none;
+  transition: opacity var(--cathaya-motion-fast) ease;
+}
+.ProseMirror pre:hover .code-copy-btn,
+.ProseMirror .code-copy-btn:focus-visible,
+.ProseMirror .code-copy-btn.copied {
+  opacity: 1;
+}
+.ProseMirror .code-copy-btn.copied {
+  color: var(--cathaya-accent);
+  border-color: var(--cathaya-accent);
+}
+
 .ProseMirror ul[data-type="taskList"] {
   list-style: none;
   padding-left: 0.25em;

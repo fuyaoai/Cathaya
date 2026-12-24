@@ -184,7 +184,7 @@
           <div class="seg-row">
             <div class="row-text">
               <span class="row-label">字体大小</span>
-              <span class="row-desc">影响整个界面，不只正文。中号即正文 16px。</span>
+              <span class="row-desc">影响整个界面，不只正文。中号即正文 16px。⌘+ / ⌘- 快速调整，⌘0 还原。</span>
             </div>
             <div class="seg" role="group" aria-label="字体大小">
               {#each fontScaleOptions as o (o.value)}
