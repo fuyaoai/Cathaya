@@ -20,6 +20,7 @@
   import Icon from "./lib/ui/Icon.svelte";
   import ContextMenu from "./lib/sidebar/ContextMenu.svelte";
   import DocSearch from "./lib/search/DocSearch.svelte";
+  import OutlinePanel from "./lib/editor/OutlinePanel.svelte";
   import { SEP, type MenuItem } from "./lib/sidebar/menu";
   import { showToast } from "./lib/stores/toast.svelte";
   import { initFileOpen } from "./lib/fileopen";
@@ -254,6 +255,13 @@
     activeTab?.path ? !/\.(html?|htm|pdf)$/i.test(activeTab.path) : false,
   );
 
+  // ===== 右侧文档大纲 =====
+  // 只在 Markdown 标签里可用（HTML/PDF/欢迎页没有可跳转的标题）；展开态仅内存，重启默认关。
+  let outlineVisible = $state(false);
+  let canShowOutline = $derived(
+    Boolean(activeTab?.path) && !isHtmlFile && !isPdfFile && !missingFile.path,
+  );
+
   let contentMenuItems = $derived<MenuItem[]>([
     {
       label: "在本文中查找…",
@@ -262,6 +270,14 @@
       onClick: () => {
         contentMenu = null;
         showDocSearch();
+      },
+    },
+    {
+      label: outlineVisible ? "隐藏大纲" : "显示大纲",
+      disabled: !canShowOutline,
+      onClick: () => {
+        contentMenu = null;
+        outlineVisible = !outlineVisible;
       },
     },
     {
@@ -627,7 +643,7 @@
         </div>
       {/if}
 
-      <section class="cathaya-content">
+      <section class="cathaya-content" class:has-outline={outlineVisible && canShowOutline}>
       {#if missingFile.path}
         <!-- 文件已经被移走/删掉：只留一行灰字，不读内容、不弹红条。
              切走标签时会自动从「最近」里清掉（见下面的 $effect）。 -->
@@ -679,6 +695,13 @@
             <p class="welcome-hint">没有打开的标签，按 ⌘T 新建</p>
           </div>
         </div>
+      {/if}
+
+      {#if outlineVisible && canShowOutline}
+        <OutlinePanel
+          markdown={currentFile.dirty ?? currentFile.content}
+          onClose={() => (outlineVisible = false)}
+        />
       {/if}
 
       <!-- 页面内搜索条（⌘F）。贴在 ⋯ 左边，不挡正文 -->
@@ -785,7 +808,9 @@
   .cathaya-shell.zen .window-actions,
   .cathaya-shell.zen .content-actions,
   .cathaya-shell.zen .content-status,
-  .cathaya-shell.zen :global(.tab-bar) {
+  .cathaya-shell.zen :global(.tab-bar),
+  /* 大纲也收：沉浸里 ⋯ 菜单藏着，留着面板就成了关不掉的东西；退出沉浸原样回来 */
+  .cathaya-shell.zen :global(.outline-panel) {
     display: none;
   }
   .cathaya-shell.zen :global(.sidebar) {
@@ -988,6 +1013,15 @@
     min-width: 0;
     overflow: hidden;
     position: relative;
+  }
+
+  /* 大纲在场时正文让出 220px；默认保持块级布局（欢迎页/HTML/PDF 根节点满宽，改 flex 会缩到内容宽）。
+     正文 flex 子项 min-width 默认 auto，长代码行会把面板挤出窗口，故置 0。 */
+  .cathaya-content.has-outline {
+    display: flex;
+  }
+  :global(.cathaya-content.has-outline .cathaya-editor) {
+    min-width: 0;
   }
 
   /* 内容区右上角 ⋯ 菜单按钮：无边框，hover 才显形 */
