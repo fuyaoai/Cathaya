@@ -26,6 +26,8 @@ export type ShortcutActions = {
   save(): void;
   /** ⌘F 页面内查找（仅 Markdown 有效，拒绝逻辑在 App 里） */
   findInDoc(): void;
+  /** ⌘/ 切换当前 Markdown 标签的源码模式（wysiwyg ⇄ source）；HTML/PDF/欢迎页由实现方挡 */
+  toggleView(): void;
   newTab(): void;
   /** 关掉当前标签；单文件模式下关完补一个空白标签（详见 App.svelte 的实现） */
   closeActiveTab(): void;
@@ -168,6 +170,15 @@ export function onGlobalKeydown(e: KeyboardEvent, a: ShortcutActions): void {
   if (cmd && e.key === "\\") {
     e.preventDefault();
     a.toggleSidebar();
+    return;
+  }
+
+  // ⌘/ 切换源码模式（PRD §3.1.2）。HTML/PDF/欢迎页不响应——
+  // 判定在 tabs 的 toggleActiveTabView 里（canUseSourceMode）。
+  // 不卡 shiftKey：有些键盘布局的 / 要按 shift，而 shift+/ 在 US 布局上是 ?（不会命中）。
+  if (cmd && e.key === "/") {
+    e.preventDefault();
+    a.toggleView();
     return;
   }
 

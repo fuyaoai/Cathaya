@@ -17,6 +17,7 @@ import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { settings } from "./settings.svelte";
 import { flushRecentOrder } from "./sidebar.svelte";
 import { showToast } from "./toast.svelte";
+import { canUseSourceMode, nextView, type ViewMode } from "../editor/sourceMode";
 
 export type Tab = {
   id: string; // 唯一 ID
@@ -30,6 +31,11 @@ export type Tab = {
    * 而是先开一个内存草稿；用户真的敲了字，才按这个目录落盘。
    */
   pendingDir?: string;
+  /**
+   * 视图模式：缺省 wysiwyg。`⌘/` 在 wysiwyg ⇄ source 间切（见 editor/sourceMode.ts）。
+   * 不进持久化——恢复出来的标签一律 wysiwyg。
+   */
+  view?: ViewMode;
 };
 
 /**
@@ -61,6 +67,29 @@ async function flushActiveTab(): Promise<void> {
   if (current?.dirty && flushSave) {
     await flushSave();
   }
+}
+
+/**
+ * `⌘/` 切换当前标签的视图（wysiwyg ⇄ source）。
+ *
+ * 切之前先 flush 落盘：编辑中的内容在编辑器里（Tiptap 或源码 textarea），
+ * 换视图会把旧编辑器卸载、currentFile 被新编辑器重新灌——不落盘的话
+ * 防抖窗口里的几键就随卸载丢了。
+ *
+ * HTML/PDF 是只读渲染器、没有源码态；欢迎页（既没 path 也没 pendingDir）
+ * 也不是文档——这两种都不响应。
+ */
+export async function toggleActiveTabView(): Promise<void> {
+  const tab = getActiveTab();
+  if (!tab) return;
+  if (!tab.path && !tab.pendingDir) return; // 欢迎页 / 空白标签
+  if (!canUseSourceMode(tab.path)) return; // HTML / PDF
+
+  await flushActiveTab();
+  // flush 期间标签可能被关掉
+  const fresh = getActiveTab();
+  if (!fresh) return;
+  fresh.view = nextView(fresh.view);
 }
 
 

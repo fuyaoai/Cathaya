@@ -7,6 +7,7 @@
   import { slide } from "svelte/transition";
 
   import TiptapEditor from "./lib/editor/TiptapEditor.svelte";
+  import SourceEditor from "./lib/editor/SourceEditor.svelte";
   import HtmlViewer from "./lib/editor/HtmlViewer.svelte";
   import PdfViewer from "./lib/editor/PdfViewer.svelte";
   import Sidebar from "./lib/sidebar/Sidebar.svelte";
@@ -70,6 +71,7 @@
     openFileInTab,
     hasAnyDirty,
     initTabs,
+    toggleActiveTabView,
   } from "./lib/stores/tabs.svelte";
   import { settings, initSettings } from "./lib/stores/settings.svelte";
 
@@ -385,6 +387,7 @@
     pickOpenFolder: () => void pickAndAddFolder(),
     save: () => void saveFile(),
     findInDoc: showDocSearch,
+    toggleView: () => void toggleActiveTabView(),
     newTab: () => void createAndOpenNewFile(),
     closeActiveTab: () => void closeActiveTabAction(),
   };
@@ -655,6 +658,8 @@
           <PdfViewer />
         {:else if isHtmlFile}
           <HtmlViewer />
+        {:else if activeTab.view === "source"}
+          <SourceEditor />
         {:else}
           <TiptapEditor />
         {/if}

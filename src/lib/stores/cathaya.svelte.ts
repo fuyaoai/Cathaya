@@ -112,6 +112,18 @@ export function registerSerializeFlusher(fn: () => string | null): void {
 }
 
 /**
+ * 注销序列化钩子——只在它还是自己注册的那一个时清。
+ *
+ * 为什么需要：TiptapEditor 和 SourceEditor 会随视图切换卸载/挂载。
+ * 光注册不注销的话，切到源码模式后 flusher 还指着已销毁的 Tiptap 实例，
+ * 保存时会去序列化一个死编辑器。传 fn 进来比对，避免「新的先挂载、旧的
+ * 才销毁」时把别人刚注册的钩子一起清掉。
+ */
+export function clearSerializeFlusher(fn: () => string | null): void {
+  if (serializeFlusher === fn) serializeFlusher = null;
+}
+
+/**
  * 「第几次切文件」的序号。每次 $effect 跑就 +1。
  *
  * 为什么需要它：loadFile 是异步的，而 $effect 里**不能 await**（await 之后
