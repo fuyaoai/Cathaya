@@ -46,3 +46,7 @@ yarn-debug.log*
 # 两条都写上：PRD.md 是历史残留要挡掉，PRD.local.md 是当前在用的真本。
 PRD.md
 PRD.local.md
+
+# Internal review notes — local only
+OPTIMIZATION-REVIEW.md
+docs/screenshot-main.png
