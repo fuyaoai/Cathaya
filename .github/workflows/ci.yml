@@ -1,19 +1,19 @@
 # Cathaya CI
 #
-# 只跑本机已经验证过能跑绿的三件事，不多加：
-#   pnpm check  —— svelte-check，280 files 0 errors
-#   pnpm test   —— vitest，前端竞态回归测试
-#   cargo test  —— 78 个测试（根 crate 15 + cathaya-core 47 + cathaya-cli 契约 16）
+# Runs only the three checks that are already green locally:
+#   pnpm check  — svelte-check, type + a11y
+#   pnpm test   — vitest, front-end regression tests
+#   cargo test  — Rust tests (root crate + cathaya-core + cathaya-cli contract tests)
 #
-# 故意**没有**加的：
-#   - cargo fmt --check / clippy：本机连 rustfmt 组件都没装，我没法先验证
-#     它能过。加一个自己没跑过的检查进来，等于让 CI 一上线就是红的。
-#     哪天装了 rustfmt、本地跑绿了，再加。
-#   - pnpm tauri build：完整打包一次一分多钟，而且不签名的产物没人用。
-#     等要发版了再单独开一个 release workflow。
+# Deliberately NOT included:
+#   - cargo fmt --check / clippy: the rustfmt component is not installed locally,
+#     so these were never verified here. Adding a check that has never run green
+#     would make CI red on day one. Add them once they pass locally.
+#   - pnpm tauri build: a full bundle takes over a minute and the unsigned build
+#     is not useful for anyone. Release packaging lives in scripts/release.sh.
 #
-# runner 必须是 macOS：Cathaya 是 macOS-only（用了 FSEvents 和 ~/.Trash），
-# ubuntu 上 cargo test 根本编不过。
+# The runner has to be macOS: Cathaya is macOS-only (FSEvents, ~/.Trash), and
+# `cargo test` does not build on ubuntu.
 
 name: CI
 
@@ -23,8 +23,8 @@ on:
   pull_request:
     branches: [main]
 
-# 同一个分支连续推两次，把前一次还在跑的取消掉，省 macOS runner 的额度
-# （macOS runner 按 10 倍计费）
+# Two pushes to the same branch: cancel the older run to save macOS runner
+# minutes (macOS runners bill at 10x).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -44,25 +44,27 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # --frozen-lockfile：lockfile 跟 package.json 不一致就直接失败，
-      # 而不是"顺手改一下 lockfile 然后装个别的版本"。
+      # --frozen-lockfile: fail when the lockfile disagrees with package.json,
+      # instead of silently resolving and installing a different version.
       - run: pnpm install --frozen-lockfile
 
       - run: pnpm check
 
       - run: pnpm test
 
-      # 工具链固定用 stable。注意 src-tauri/Cargo.toml 声明了
-      # rust-version = "1.85"——cargo 会为了维持这个声明**静默降级依赖**，
-      # 所以这里绝不能用比 1.85 更老的工具链，否则装到的依赖版本和本机不一样。
+      # Pin the toolchain to stable. src-tauri/Cargo.toml declares
+      # rust-version = "1.85" — cargo silently downgrades dependencies to keep
+      # that promise, so an older toolchain would install different versions
+      # than the ones used locally.
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      # ⚠️ `--workspace` 不能省：src-tauri 现在是 workspace 根 package，
-      # 底下还有 crates/cathaya-core 和 crates/cathaya-cli。不加这个参数
-      # cargo **只测根 package**，那两个 crate 的 63 个测试会静默不跑——
-      # CI 全绿但 CLI 的契约（JSON 字段名、退出码、隐私闸门）根本没人守。
+      # `--workspace` is required: src-tauri is a workspace root with two more
+      # crates (crates/cathaya-core, crates/cathaya-cli). Without it cargo tests
+      # only the root package, and those crates' tests silently never run — CI
+      # would be green while the CLI contract (JSON field names, exit codes,
+      # the private gate) is unguarded.
       - run: cargo test --manifest-path src-tauri/Cargo.toml --workspace

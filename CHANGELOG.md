@@ -1,375 +1,218 @@
 # Changelog
 
-本项目的所有重要改动都记在这里。
+All notable changes to this project are recorded here.
 
-格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
+version numbers follow [Semantic Versioning](https://semver.org/).
 
-> **0.0.x → 0.1.0 之间没有 tag。** 之前的 30 个提交（2026-08-06 → 2026-12-08）
-> 都是开发期的中间状态，没有对外发布过。0.1.0 是第一个被打上版本号的节点。
-
----
-
-## [0.5.5] — 2026-12-16
-
-### 修复
-
-- **图片后面紧跟的文字，保存时会被并到同一行**（`![](图/a.png)正文`）——
-  图片是块级节点，但 prosemirror-markdown 默认的 image 序列化器不调
-  `closeBlock`。并到一行后下次解析图就变成段落里的内联图。现在图片节点
-  自带序列化器（补 `closeBlock`）；用 0.5.4 那篇 B站专栏原文实测往返，
-  5 张图的空行都保住了。
+> There are no tags between 0.0.x and 0.1.0. The earlier commits (2026-08-06 →
+> 2026-12-08) are development milestones and were never released; 0.1.0 is the
+> first numbered release.
 
 ---
 
-## [0.5.4] — 2026-12-16
+## [0.5.5] - 2026-12-16
 
-### 修复
+### Fixed
 
-- **Markdown 正文里的图片不显示（只剩一个碎图）。** 文档里的图片写的是相对
-  路径（`![](图/1214-TP4/output/01-cover.png)`，相对当前 .md 所在目录），
-  可 webview 的 origin 是 app 自己（tauri://localhost / dev 的 127.0.0.1:1420），
-  相对路径被解析到 app 根目录 → 永远加载不到。HTML 阅读器早就把相对路径重写
-  成 asset:// 了，Markdown 这边漏了。现在图片节点在渲染时解析成本地文件 URL
-  （`asset://`，和 HTML/PDF 阅读器同一条路）：支持 `../`、`/` 开头的绝对路径、
-  `file://`、被 markdown-it percent-encode 过的中文路径；外链 / `data:` /
-  `asset:` 不动。新增 `imageAssets.test.svelte.ts` 15 条测试。
-- **顺带修好：读进来再保存，图片链接里的中文会被 percent-encode**
-  （`图/` → `%E5%9B%BE/`）——markdown-it 解析时就编码了。现在解析节点 attr
-  时 decode 回原文，往返和原文件一致。节点 attr 里存的也仍是**原文相对路径**，
-  只在渲染那一刻换 URL，保存绝不会把 `asset://` 写进用户文档。
+- Text directly after an image (`![](a.png)some text`) is no longer merged into
+  the same line on save. Image nodes now carry their own serializer that closes
+  the block, so blank lines around images survive a round trip.
 
 ---
 
-## [0.5.3] — 2026-12-15
+## [0.5.4] - 2026-12-16
 
-### 修复
+### Fixed
 
-- **新建文档后侧栏不刷新，还要点一下折叠/展开才看得到。** 两个套在一起：
-  ① `invalidateDirCache` 把 `sidebar.dirListings` 里那条也删了 → 树的子树先空
-  一帧（“卡一下”）；② 重读回来的新区目 `.set()` 进的是**普通 Map**，不
-  触发响应式 → 树永远不重画。现在 `dirListings` 换成 `SvelteMap`，失效时
-  保留旧内容直到新区目回来（stale-while-revalidate，不用空一帧）。
-  新增 `dirRefresh.test.svelte.ts` 回归测试。
-- **多标签模式下标签栏右上角 ＋ / ⌘T / 命令面板「新建标签」开到的是欢迎页而不是草稿。** 改成和顶栏 ＋ 一样：直接开一个能打字的草稿（落盘到默认位置）。
-
----
-
-## [0.5.2] — 2026-12-15
-
-### 修复
-
-- **单文件模式下（设置里关掉「使用多标签页」）所有「新建」按钮都没反应。**
-  顶栏 ＋ / ⌘N / 文件夹右键「新建文件」 / 欢迎页主按钮全走
-  `newTab(null, { pendingDir })`，而 `newTab` 的单文件守卫只处理了「有 path
-  就就地换文件」，path 是 null 的草稿分支漏了 → 函数什么也没做就返回。
-  （0.2.0 改成「内存草稿」时引入。）现在单文件模式下新建 = 先把当前文件
-  落盘，再把唯一那个标签就地重置成空白草稿；落盘失败则不重置（不丢字）。
-  新增 `singleFileNewTab.test.svelte.ts` 5 条回归测试。
+- Relative image paths in Markdown now render. They are resolved to local asset
+  URLs at render time, supporting `../`, absolute paths, `file://` and
+  percent-encoded non-ASCII paths; external links and `data:`/`asset:` are left
+  untouched.
+- Saving no longer percent-encodes non-ASCII characters inside image links — the
+  original path is decoded on parse and kept verbatim, and `asset://` is never
+  written into your document.
 
 ---
 
-## [0.5.1] — 2026-12-10
+## [0.5.3] - 2026-12-15
 
-### 新增
+### Fixed
 
-- **侧栏左下角显示当前版本号**（`v0.5.1`，浅灰小字，在设置按钮旁边）。
-  版本号来自 Tauri 的 `getVersion()`，读的是编译进二进制的 `tauri.conf.json`，
-  不是 package.json——那样两边版本号会各说各话。
-
-### 修复
-
-- **`--cathaya-faint` 这个颜色变量从来没定义过**，但代码里有 8 处在用。
-  它们全都静默退化成了继承色（深灰而不是想要的浅灰）。现在补上定义：
-  浅色主题 `#9a9a9a`、暗色主题 `#6a6a6a`。
+- A newly created file shows up in the sidebar immediately. Directory listings
+  became reactive, and stale content is kept until the fresh listing arrives so
+  the tree no longer flashes empty.
+- In multi-tab mode, the tab bar "+" / ⌘T / the command palette now open an
+  editable draft instead of the welcome page.
 
 ---
 
-## [0.5.0] — 2026-12-10
+## [0.5.2] - 2026-12-15
 
-图谱改成「文件夹即星球」，修新建文档的三个 bug。
+### Fixed
 
-### 图谱：文件夹即星球
-
-作者定的布局模型：**每个导入的文件夹是一颗星球**，同文件夹的文件天然聚在一起；
-双链只是星球之间的连线；最近打开的文件单独成一颗小星球。
-
-- **修「图谱点开是空的」。** 0.4.0 用力导向，它只认链接——作者实际导入的
-  4691 个文件里只有 1887 个含双链，剩下 2800 个会被斥力吹到天边。
-  现在画全部节点，按文件夹分簇，一次算完。
-- **打开即静止**：静态布局，不跑物理模拟，没有预热等待（0.4.0 要等好几秒）。
-- **每颗星球标上文件夹名和文件数**（如 `收藏夹 · 1661`）。
-- **星球大小按文件数**（圆盘半径 ∝ √文件数），密度处处相同。
-- 撤掉 d3-force 和 Web Worker：静态布局用不上，少两个依赖、少一层 CSP 配置。
-
-### 新建文档的三个 bug
-
-- **新建后直接打字，字会进标题而不是正文。** 根因：草稿态编辑器
-  `autofocus: false`，标题行也没人调 `focus()`，焦点落空后浏览器把它交给了
-  页面上第一个可编辑元素——恰好就是标题。现在新建后明确聚焦标题行。
-- **只写标题就切走，标题会丢。** 之前只有正文有字才落盘，标题是文件名，
-  丢了更严重。现在「正文有字或标题有字」都算开始写了。
-- 落盘后正文照常保存（之前草稿分支 materializeDraft 后直接 return）。
+- In single-file mode (tabs disabled in settings), every "new file" entry point
+  did nothing. Creating a draft now flushes the current file and resets the
+  single tab; if the flush fails, nothing is reset so no text is lost.
 
 ---
 
-## [0.4.0] — 2026-12-10
+## [0.5.1] - 2026-12-10
 
-知识图谱**彻底重做**，对齐 Obsidian 的图谱，并且加载和交互更快。
+### Added
 
-### 为什么重做
+- The current version number is shown in the sidebar footer, read from the Tauri
+  app config compiled into the binary.
 
-0.3.3 里我用的是「静态向日葵螺旋」布局——图能看见了，但那不是图谱该有的样子：
-均匀点阵，看不出关系、没有聚类、不能交互。作者的原话是「感觉不太对」。
+### Fixed
 
-这次把 Obsidian 1.6.5 的图谱**逆向拆了一遍**（`obsidian.asar` 里能直接读到
-`app.js` 和 `sim.js` 的源码），拿到它的完整方案：
-
-- 物理：d3-force 的 5 个力 — forceX/Y(0.1) + forceLink(250,1) +
-  forceManyBody(-1000, Barnes-Hut) + forceCollide(60, 0.5)，velocityDecay 0.6
-- 计算：Web Worker，可选 WASM 加速
-- 通信：SharedArrayBuffer 零拷贝
-- 渲染：PixiJS（WebGL）
-
-### 做了什么
-
-- **物理换成 d3-force**，参数对齐 Obsidian 的默认值。
-  我先手写了一版 Barnes-Hut，踩了两个基础坑（坐标相同的节点在四叉树里
-  无限递归栈溢出；斥力随节点数线性叠加把布局推到 1e41）。
-  用十年验证过的库解决成熟问题，比自研更诚实。新增依赖 `d3-force`（gzip 约 12KB）。
-- **Web Worker 跑物理**。d3 的一次 tick 是原子的：1447 节点 30ms、5000 节点 90ms。
-  放主线程上无论怎么分片，一帧只能跑一步，输入全程被阻塞
-  （实测 1447 节点预热 4.5 秒、5000 节点二三十秒）。
-  移到 worker 后主线程只负责画，打开图谱 300ms 内就有图看，物理在后台推进。
-- **渲染用 Canvas 2D 单 path 批量绘制**，不上 WebGL。实测 5000 节点 15000 边
-  单 path 只要 2.11ms（逐个 arc+fill 2.65ms），WebGL 的收益在 8000 节点以下
-  看不出来，但要写着色器和缓冲区管理，不划算。
-- **按文件夹分组上色**（8 色调色板）。这是 Obsidian 图谱最重要的视觉特征——
-  上千个同色圆点就是一团噪声，分色之后一眼能看出「这一坨是项目笔记」。
-- **力参数按特征长度自动定标**：`L = sqrt(画布面积/节点数)`，
-  linkDistance / collideRadius / repelStrength 都表达成 L 的倍数。
-  照搬 Obsidian 的绝对值会让 1447 节点撑成一团均匀点阵（实测过）。
-- **节点半径用 k^0.35 次线性缩放**。直接乘缩放系数的话，fit 之后 k 常常只有 0.3，
-  半径被压到 1px 以下，整张图像一堆灰尘。
-- **修掉渲染里的 O(n) 热点**：每条边调用两次 `nodes.indexOf()`，
-  1284 边 × 1447 节点 = 每帧 185 万次比较，把预热从 4.5 秒拖到 8.4 秒。
-- **fit 用 2%–98% 分位数**而不是 min/max：力导向常有离群点飞很远，
-  用极值算包围盒会让主图缩成画布中间一小团。
-
-### 交互
-
-- 滚轮缩放（以鼠标为中心，指数手感）
-- 拖动背景平移、拖动节点调整（会牵着邻居走）
-- hover 高亮邻居、其余淡出，左下角显示文件名
-- 缩放够大时自动展开所有标签
-- 点击打开文件
-- Esc 关闭
-
-### 顺带
-
-- `tauri.conf.json` 的 CSP 加了 `worker-src 'self' blob:`（Vite dev 用 blob 建 worker）
-- 删掉被取代的 `graphLayout.ts`
-- 新增 `forceSim` 的 5 个测试：坐标必须有限、坐标重合不栈溢出、fit 忽略离群点、
-  初始位置不重叠、0 节点不炸
+- Defined the `--cathaya-faint` color token that eight places already
+  referenced, so secondary text is actually faint instead of silently falling
+  back to an inherited color (light and dark values both set).
 
 ---
 
-## [0.3.3] — 2026-12-10
+## [0.5.0] - 2026-12-10
 
-修「图谱显示 2113 个文件 · 5982 条链接，但画面是空白的」。
+### Changed
 
-### 修复
+- The knowledge graph is now "folders are planets": every imported folder
+  clusters its own files, wiki links draw edges between planets, and the layout
+  is computed once — no physics, no warm-up wait, no `d3-force` or Web Worker.
+  All nodes are drawn, not just the linked ones.
 
-- **节点多的图谱整片空白。** 力导向布局在 2000+ 节点时会把包围盒推到
-  **230,000px** 宽，自适应缩放算下来 scale = 0.0020，每个节点实际只剩
-  **0.01 像素**——肉眼完全看不见，而且**不报任何错**（标题栏数字照常显示）。
-  现在超过 260 个节点就改用静态的向日葵螺旋布局：包围盒 1096×732、
-  节点半径 3.3px，一次算完不再跑模拟。
-- 顺带解决大图卡顿：n² 斥力在 2113 节点时每帧 21ms，已超过 60fps 的 16ms 预算。
+### Fixed
 
-### 新增
-
-- 图谱布局抽成纯函数 `graphLayout.ts`，配 4 个回归测试守住不变量：
-  **装得进画布**、坐标必须是有限数、节点不重叠、边界规模（0/1/阈值）不炸。
-  布局算法出问题时画面只是空白、没有报错——这类 bug 必须靠测试守。
+- Creating a new note focuses the title line, so the first keystroke no longer
+  lands in the wrong place.
+- A title-only draft is saved instead of being discarded when you switch away.
+- After a draft is materialized, the body content is saved as expected.
 
 ---
 
-## [0.3.2] — 2026-12-10
+## [0.4.0] - 2026-12-10
 
-### 变更
+The knowledge graph was rebuilt from scratch for interactive exploring.
 
-- **知识图谱挪到顶栏**（搜索、新建旁边），不再只藏在右上角 ⋯ 菜单里。
-  原来的入口还有个硬伤：⋯ 按钮只在「已打开文件」时才显示，
-  空白标签状态下根本找不到图谱。现在它在顶栏常驻。
-- 图谱改成不透明底色。之前用毛玻璃，底层是欢迎页时会把 logo 和按钮
-  糊成一团脏色块。
+### Added
 
----
-
-## [0.3.1] — 2026-12-10
-
-修一个会让应用**启动即崩溃**的 bug（0.3.0 引入的）。
-
-### 修复
-
-- **打开就「意外退出」。** 双链解析用**字节索引**遍历 UTF-8 文本，遇到
-  以代码块围栏结尾的文件（`...\n```\n`）时索引会走到字符串末尾之外，
-  `bytes[i]` 越界 panic。这个 panic 跑在 tokio worker 上没人接，
-  整个进程直接 abort——用户只能看到「Cathaya 意外退出」。
-  改成全程按 **char** 索引遍历，从类型层面消掉「越界」和
-  「not a char boundary」两类问题。补了边界测试（空串、单字、围栏结尾、
-  未闭合双链、emoji、长文本）。
-- **加了一道兜底：** `scan_wiki_links` 现在用 `catch_unwind` 包住。
-  双链是锦上添花，解析万一再出问题也只该降级成「没有双链」，
-  不该让整个应用跟着挂。
+- Force-directed layout (d3-force) running in a Web Worker, so the main thread
+  only draws and the graph is visible in under 300 ms.
+- Canvas 2D rendering with batched paths, per-folder colors from an 8-color
+  palette, and force parameters auto-scaled from the canvas/node count.
+- Zoom to cursor, drag to pan, drag nodes (neighbors follow), hover to
+  highlight neighbors, click to open, Esc to close.
 
 ---
 
-## [0.3.0] — 2026-12-10
+## [0.3.3] - 2026-12-10
 
-支持 Obsidian 式的双链与图谱——但没有因此变成笔记软件。
+### Fixed
 
-### 新增
-
-- **双链。** 正文里写 `[[文件名]]`，渲染成可点击的高亮；`[[文件名|别名]]` 也认。
-  点一下跳到那篇文件，目标不存在时提示「还没创建」。
-  **用 ProseMirror 的 Decoration 实现，不碰文档结构**——`[[...]]` 始终是原文里的
-  几个字符，保存出去一个字节都不变，用 Obsidian 打开照样认。
-- **反向链接。** 文档末尾列出「N 个文件提到了本文」和「本文提到了」。
-  两边都没有就整块不出现，不占版面。
-- **知识图谱。** 右上角 ⋯ → 知识图谱。Canvas 力导向布局，自己实现不引 d3
-  （60 行足够，省 30KB）。**只画有链接关系的文件**——800 篇里 700 篇互不引用的
-  话，画上去就是噪声。节点少时直接标名字，多了悬停才显示。点击圆点打开文件。
-- **索引。** 新增 Rust 命令 `scan_wiki_links`：一次遍历扫完所有 .md 并提取双链，
-  825 个文件约 70ms。前端不做缓存——缓存过期比重新扫一遍更难查。
-
-### 说明
-
-- 解析会跳过**代码块和行内代码**里的 `[[...]]`（那是在讲语法，不是链接）。
-- 索引范围就是侧边栏里已导入的文件夹，不额外建库、不写任何索引文件到磁盘。
+- Graphs with thousands of nodes rendered blank: the force layout pushed the
+  bounding box to ~230,000px, collapsing the fit scale to 0.002 and every node
+  to ~0.01px — with no error. Above 260 nodes the layout now falls back to a
+  static spiral, and layout invariants (fits canvas, finite coordinates, no
+  overlap, boundary sizes) are covered by tests.
 
 ---
 
-## [0.2.0] — 2026-12-09
+## [0.3.2] - 2026-12-10
 
-一轮「装上用、发现问题、修掉」的密集迭代：新建文档整个重做，排版对齐 Notion，
-修掉三个会丢内容/吞点击的坑，并把大文档性能从「看不懂的降级」变成「可诊断、可修复」。
+### Changed
 
-### 新增
-
-- **新建文档改成「内存草稿 + 首次输入才落盘」。**
-  原来点一次新建，磁盘上立刻多一个「未命名 N.md」；写两句不要了关掉，文件还留着；
-  删掉一个下次又复用同一个编号，看着像编号在乱跳。
-  现在什么都不写就关掉，磁盘上不留任何东西。
-- **标题变成可编辑的正文第一行。**
-  原来是 button，点一下才变成 input——「标题是标题，正文是正文」。
-  现在是 contenteditable 的 h1，光标直接点进去就能改，和正文同一套排版；
-  Enter 不换行、直接跳进正文；草稿状态显示灰色日期占位。
-- **新建位置可选。** 正在看某个文件夹里的文件时，点顶部 ＋ 会问
-  「在默认位置新建」还是「在「XXX」新建」。文件夹右键新建也统一走同一套草稿流程。
-- **大文档一键分段。** 检测到超长单段落时提示条给出「按句号自动分段」——
-  实测 5.5 万字单段落打字 79ms，分成 19 段后降到 16.6ms。
-- **文件不存在时的提示。** 内容区一行灰字「这个文件已经不在了」，
-  切走时自动从「最近」清理。不再显示乱码、不再弹红条。
-
-### 修复
-
-- **选中卡片的摘要和时间是白字**，压在浅强调底上完全看不清（换配色时漏了配套的文字色）。
-- **打开已失效的文件抛 "No path was found"**：启动恢复标签时先校验存在性，
-  失效的丢掉并提示；PDF 不再注册文件监听（只读文件没有监听的意义）。
-- **从别的 app 切回来时，侧边栏第一次点击被吞**（macOS 的 acceptFirstMouse 默认关闭）。
-- **⌘F、保存冲突、标签持久化**（0.1.0 已修，这轮补了回归测试覆盖）。
-
-### 变更
-
-- **正文排版对齐 Notion**：行高 1.85 → 1.5、段距 30.4px → 6px、行宽 600 → 720px、
-  标题字重与字体栈（用 system-ui 让系统按字号自动选 SF Pro Display/Text）。
-- **同心圆角体系**：窗口 26 → 卡片 18 → 控件 10 → 子元素 8（outer = inner + padding）。
-- **⋯ 菜单移到窗口右上角**，和左上角按钮对称，加圆形外框。
-- 大文档的 `content-visibility: auto`：让浏览器跳过屏幕外块的布局与绘制。
+- The knowledge graph moved to the top bar so it is reachable even with no file
+  open, and it now draws on an opaque background.
 
 ---
 
-## [0.1.0] — 2026-12-08
+## [0.3.1] - 2026-12-10
 
-第一个有版本号的版本。核心是把「能用」推进到「顺手」：修掉三个会伤数据的
-bug，重做正文排版与选中态，并把 CLI 变成 AI 真的能用的接口。
+### Fixed
 
-### 修复
-
-- **⌘F 页内搜索只能打进一个字符。** `$effect` 读了 `query`，使它成为依赖，
-  每次输入都重跑 `focus()+select()`，下一个键就把整段 Replace 掉。
-  用 4 条回归测试钉住（回退修复会红 3 条）。
-- **外部修改会被静默覆盖。** 磁盘上的文件被 agent / 同步盘改过之后，界面虽然
-  挂了「已被外部修改」的提示条，但自动保存照样直接写回去——覆盖发生在提示条
-  出现之前，用户看到提示时改动已经没了。现在保存前做 compare-and-swap：
-  写之前读一次盘比对，分叉了就**拒绝静默写**并弹冲突。保存成功后过时的提示条
-  一并清除。（5 条回归测试）
-- **标签页与文件夹树展开状态不持久化。** 每次启动都回到欢迎页、树全收起，
-  每天开工要重做一遍同样的操作。现在会恢复上次打开的标签（只存路径，不存内容）
-  和展开的文件夹。
-- 「保留我的改动」按钮改为强制写入，不再被新的 CAS 检查拦下。
-
-### 改变
-
-- **正文排版按中文重调。** 原来用的是英文软件的默认值（15px / 行高 1.75 /
-  行宽 800px / 段距 0.55em），中文读起来行距偏紧、段落糊成一整块。
-  现在：**16px / 行高 1.85 / 行宽 600px / 段距 1.9em**。
-  段距特意做到大于行高（30.4px > 29.6px）——否则段落边界和换行分不出来。
-- **新增全局字体大小三档（小 14 / 中 16 / 大 18）。** 影响整个界面，不只正文；
-  中号即正文 16px。旧配置里的 `editorFontSize` 单值会自动映射到最接近的档位
-  （旧默认 15 映射为「中」，不会让老用户一升级字号就变小）。
-- **选中态重做成一种语义。** 以前是两套视觉语言：左竖条 = 当前打开的文件、
-  实心绿底白字 = 多选。这等于教用户学两个概念，而且实心亮绿配白字在暗色下
-  对比度只有约 2.5:1。现在只有「选中」一种状态，一档浅强调底；「我正在看哪个
-  文件」由标签栏承担。
-- **字号从 28 种取值收敛到 6 档**（11/12/13/15/16/20），65 处改用 token。
-  这是「看哪里都觉得差一点」的主要原因——不是丑，是没有一套被执行的标准。
-- **保存状态去噪。** 撤掉常驻的「已保存 · 标签 1/3」。现在只在有未落盘改动时
-  显示一个 6px 圆点，保存失败才用红字。
-- **文件夹不再有折叠箭头。** 改用图标本身表达开合（展开 = 开盖，关闭 = 合上），
-  图标重画成圆润款。分组标题的箭头与树里第一层文件夹图标左边缘严格对齐。
-- **设置按钮改成圆形外框**；外观切换器的圆角按同心圆角算（18 − 8 = 10）。
-- 焦点环不再复用强调绿（浅底上只有 2.4–2.8:1，低于 WCAG 1.4.11 的 3:1）。
-- 红绿灯左边距 17 → 21px，配合 macOS 26 加大到 26px 的窗口圆角。
-- ⌘P 与 ⌘⇧P 的浮层统一到 600px。
-
-### 性能
-
-- **冷启动不再预取 30 条最近文件的全文。** 那是 30 次整文件 IPC，只为取
-  110 个字符的摘要。改成渲染到哪条读哪条（虚拟列表只渲染可见的 6–8 条）。
-
-### 新增
-
-- `cathaya` CLI **支持翻页**：`search` / `list` 新增 `--offset`，返回里新增
-  `nextOffset`（null = 到底了）。契约：两次调用拼起来 == 一次拿全，不重不漏。
-- `list` 默认分页（10 条）。真实库 2521 篇笔记，输出从 **210KB 降到 2.1KB**。
-- CLI **稳定错误机器码**：`E_NOSCOPE` / `E_NOTFOUND` / `E_PRIVATE` / `E_IO`，
-  形如 `cathaya: E_NOTFOUND: 人话`。AI 按码分支，不按中文文案分支。
-- `--dir` 提升为**全局参数**，`show` / `path` / `open` 也能用（之前只有
-  `search` / `list` 有，同一个概念时有时无）。
-- 补齐 `--help`：每个子命令的 `--json` 与位置参数都有说明。
-- `SKILL.md` 修正：去掉会让 agent 不考虑调用的 `disable-model-invocation`，
-  触发词搬进 `description`（原来是 clap 不认识的非标准字段），补翻页用法与码表。
-
-### 验证
-
-- `pnpm check`：0 errors, 0 warnings
-- `pnpm test`：**88 passed**（新增 4 + 5 条回归测试）
-- `cargo test --workspace`：**86 passed**（根 crate 14 + fsync 1 + cathaya-cli 22 + cathaya-core 49）
+- Fixed an abort-on-launch crash: wiki-link scanning indexed UTF-8 text by byte
+  offset and panicked on files ending with a code fence. The scan now iterates
+  by char, and the command is wrapped so a parse failure degrades to "no wiki
+  links" rather than taking down the app.
 
 ---
 
-## 未编号的历史（2026-08-06 → 2026-08-18）
+## [0.3.0] - 2026-12-10
 
-开发期里程碑，没有版本号，不对外发布。按提交顺序归纳：
+Wiki links and a graph, without turning Cathaya into a note-taking app.
 
-- **P0 地基**：Tauri 2 + Svelte 5 骨架、窗口与红绿灯移植、主题三态
-- **P1 WYSIWYG**：Tiptap v3 编辑器、Markdown 双向序列化、原子写与 fsync
-- **P2 侧边栏**：最近列表（虚拟滚动）、文件夹树、软链与 Finder 替身识别、
-  批量选择、右键菜单、拖拽
-- **P3 搜索**：⌘P 快速打开、⌘⇧P 命令面板、⌘F 页内搜索、标签
-- **M2.5**（2026-11）：设计 token 化、OverlayShell、快捷键集中管理、
-  PDF 导出（4 套模板）、HTML 只读渲染、`cathaya-core` + `cathaya-cli` 分层、
-  沉浸模式、`--workspace` 修掉 CI 静默跳过 65 个测试的问题
+### Added
+
+- `[[file name]]` (and `[[file name|alias]]`) renders as a clickable
+  highlight. Implemented as editor decorations, so the characters on disk are
+  never rewritten.
+- A back-links section at the end of a document lists files that mention it and
+  files it mentions; it is omitted entirely when there is nothing to show.
+- A knowledge graph drawn from the wiki links, plus a single-pass scan
+  (`scan_wiki_links`) that builds it in memory — no index files are written to
+  disk, and `[[...]]` inside code blocks or inline code is skipped.
+
+---
+
+## [0.2.0] - 2026-12-09
+
+An iteration round on creating notes, typography and large documents.
+
+### Added
+
+- New notes are in-memory drafts and only touch the disk on first input: close
+  an empty draft and nothing is left behind.
+- The title is an editable first line of the body, and you can choose where a
+  new note is created.
+- One-click auto-splitting for very long paragraphs, plus a notice when a file
+  no longer exists instead of a garbled error.
+
+### Changed
+
+- Typography realigned with Notion metrics (line height, paragraph spacing,
+  720px measure, system font stack), a concentric corner-radius scale, the ⋯
+  menu moved to the window's top-right corner, and `content-visibility` for
+  large documents.
+
+---
+
+## [0.1.0] - 2026-12-08
+
+The first numbered release: the app becomes comfortable, and the CLI becomes
+usable by AI agents.
+
+### Fixed
+
+- ⌘F in-page search accepted only one character at a time.
+- External edits are no longer silently overwritten: saving now compares
+  against the file on disk (compare-and-swap) and surfaces a conflict instead.
+- Open tabs and expanded folders are restored on launch.
+
+### Changed
+
+- Body typography retuned for Chinese text, a global three-step font size, a
+  single selection style (one accent tint, no second visual language), a
+  six-step font-size token scale, and a quieter save indicator.
+
+### Added
+
+- `cathaya` CLI supports paging (`--offset`, `nextOffset`), stable machine error
+  codes (`E_NOSCOPE`, `E_NOTFOUND`, `E_PRIVATE`, `E_IO`) and `--dir` as a
+  global flag.
+- Cold start no longer prefetches the full text of 30 recent files; snippets are
+  read only for the rows that are actually rendered.
+
+---
+
+## Before 0.1.0
+
+Development milestones (2026-08-06 → 2026-11), never released:
+
+- Tauri 2 + Svelte 5 shell, window chrome and traffic lights, light/dark/system
+  themes.
+- Tiptap v3 editor with Markdown round-trip, atomic writes and fsync.
+- Sidebar with virtual scrolling, folder tree, symlink handling, multi-select,
+  context menus and drag-and-drop.
+- Quick open (⌘P), command palette (⌘⇧P), in-page search (⌘F), tabs.
+- Design token pass, PDF export templates, read-only HTML rendering, zen mode,
+  and the split into `cathaya-core` + `cathaya-cli`.
